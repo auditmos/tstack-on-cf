@@ -280,6 +280,64 @@ describe("logUnhandledError error name", () => {
 	});
 });
 
+describe("logUnhandledError redaction of a secret's percent-encoded form", () => {
+	// A connection string carries the credentials encoded. The bound is on the
+	// stored value: `p/w#123` encodes to 11 characters and is still too short.
+	const cases = SECRET_NAMES.flatMap((name) =>
+		[
+			{ name, value: "p/w#1234", redacted: true },
+			{ name, value: "p/w#123", redacted: false },
+		].flatMap((c) => [
+			{ ...c, form: "raw", text: c.value },
+			{ ...c, form: "encoded", text: encodeURIComponent(c.value) },
+		]),
+	);
+
+	it.each(cases)(
+		"$name $value, $form, in the message: redacted $redacted",
+		({ name, value, text, redacted }) => {
+			const { raw, record } = logged(new Error(`failed with ${text}.`), { [name]: value });
+
+			expect((record.error as { message: string }).message).toBe(
+				`failed with ${redacted ? "[redacted]" : text}.`,
+			);
+			expect(raw.includes(text)).toBe(!redacted);
+		},
+	);
+
+	it.each(cases)(
+		"$name $value, $form, in the stack only: redacted $redacted",
+		({ name, value, text, redacted }) => {
+			const error = loggedError(errorWithStack("failed", `pg://u:${text}@db`), { [name]: value });
+
+			expect(error.stack).toBe(
+				`Error: failed\n    at connect (pg://u:${redacted ? "[redacted]" : text}@db)`,
+			);
+		},
+	);
+
+	it.each(cases)(
+		"$name $value, $form, in a thrown non-Error: redacted $redacted",
+		({ name, value, text, redacted }) => {
+			const error = loggedError(`failed with ${text}`, { [name]: value });
+
+			expect(error).toEqual({
+				name: "NonError",
+				message: `failed with ${redacted ? "[redacted]" : text}`,
+			});
+		},
+	);
+
+	it.each(cases)(
+		"$name $value, $form, in an Error's own name: redacted $redacted",
+		({ name, value, text, redacted }) => {
+			const error = loggedError(renamed(`Err ${text}`), { [name]: value });
+
+			expect(error.name).toBe(`Err ${redacted ? "[redacted]" : text}`);
+		},
+	);
+});
+
 describe("logUnhandledError redaction", () => {
 	// Every secret name, at the length bound, in each place a secret can stand.
 	const cases = SECRET_NAMES.flatMap((name) => [
@@ -368,6 +426,31 @@ describe("logUnhandledError redaction", () => {
 		const error = loggedError(new Error("failed 12345678"), { DATABASE_PASSWORD: 12345678 });
 
 		expect(error.message).toBe("failed 12345678");
+	});
+
+	it("redacts p/w#s3cr3t-123 and p%2Fw%23s3cr3t-123 in the message and the stack", () => {
+		const error = errorWithStack(
+			"bad password p/w#s3cr3t-123 in postgres://u:p%2Fw%23s3cr3t-123@db",
+			"postgres://u:p%2Fw%23s3cr3t-123@db, raw p/w#s3cr3t-123",
+		);
+		const { raw, record } = logged(error, { DATABASE_PASSWORD: "p/w#s3cr3t-123" });
+
+		expect(record.error).toEqual({
+			name: "Error",
+			message: "bad password [redacted] in postgres://u:[redacted]@db",
+			stack:
+				"Error: bad password [redacted] in postgres://u:[redacted]@db\n" +
+				"    at connect (postgres://u:[redacted]@db, raw [redacted])",
+		});
+		expect(raw).not.toContain("p/w#s3cr3t-123");
+		expect(raw).not.toContain("p%2Fw%23s3cr3t-123");
+	});
+
+	it("redacts a secret that has no encoded form (a lone surrogate) raw, without throwing", () => {
+		const secret = "\uD800-secret123";
+		const error = loggedError(new Error(`bad password ${secret}`), { DATABASE_PASSWORD: secret });
+
+		expect(error.message).toBe("bad password [redacted]");
 	});
 
 	it.each([

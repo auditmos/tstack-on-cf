@@ -23,16 +23,32 @@ interface ErrorRecord {
 	stack?: string;
 }
 
-/** The env's secret values worth redacting, longest first, so a secret containing another is replaced whole. */
+/**
+ * The env's secret values worth redacting, each also percent-encoded (the
+ * form a connection string carries it in), longest first, so a secret
+ * containing another is replaced whole. The length bound is on the stored value.
+ */
 function secretValues(env: unknown): string[] {
 	if (typeof env !== "object" || env === null) return [];
 	const record = env as Record<string, unknown>;
 	const values: string[] = [];
 	for (const name of SECRET_NAMES) {
 		const value = record[name];
-		if (typeof value === "string" && value.length >= MIN_REDACTABLE_LENGTH) values.push(value);
+		if (typeof value === "string" && value.length >= MIN_REDACTABLE_LENGTH) {
+			values.push(value, ...encodedForm(value));
+		}
 	}
 	return values.sort((a, b) => b.length - a.length);
+}
+
+/** `encodeURIComponent(value)` where it differs; none for a lone surrogate, which has no encoded form. */
+function encodedForm(value: string): string[] {
+	try {
+		const encoded = encodeURIComponent(value);
+		return encoded === value ? [] : [encoded];
+	} catch {
+		return [];
+	}
 }
 
 function redact(text: string, secrets: string[]): string {
@@ -115,7 +131,8 @@ function describeError(error: unknown, secrets: string[]): ErrorRecord {
  * Writes the one log record of an unexpected error (#44, point 6), once, as a
  * JSON string. It carries the correlation id, the method and the matched route
  * pattern, never the URL, headers or body; the values of the env's
- * {@link SECRET_NAMES} of 8 or more characters become `[redacted]`.
+ * {@link SECRET_NAMES} of 8 or more characters become `[redacted]`, raw and
+ * percent-encoded.
  */
 export function logUnhandledError(
 	error: unknown,

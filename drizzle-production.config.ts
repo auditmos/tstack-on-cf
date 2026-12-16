@@ -1,4 +1,5 @@
 import { defineConfig } from "drizzle-kit";
+import { connectionString } from "./src/db/connection-string";
 
 const host = process.env.DATABASE_HOST;
 const username = process.env.DATABASE_USERNAME;
@@ -13,6 +14,6 @@ export default defineConfig({
 	out: "./src/db/migrations/production",
 	dialect: "postgresql",
 	dbCredentials: {
-		url: `postgresql://${username}:${password}@${host}`,
+		url: connectionString({ host, username, password }, "postgresql"),
 	},
 });

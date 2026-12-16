@@ -1,6 +1,33 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { neon } from "@neondatabase/serverless";
+import { vi } from "vitest";
 import { InvariantError } from "@/core/errors";
 import { connectionString } from "./connection-string";
+
+const ROOT = resolve(import.meta.dirname, "../..");
+
+/** Every place that connects to the database, by path from the repository root. */
+const BUILDERS = [
+	"src/db/setup.ts",
+	"scripts/seed.ts",
+	"drizzle-dev.config.ts",
+	"drizzle-staging.config.ts",
+	"drizzle-production.config.ts",
+];
+
+/**
+ * Why `source` is not left to `connectionString`, or undefined. Any `://`
+ * means it writes a URL itself, which is the only way to put a credential in one.
+ */
+function ownConnectionString(source: string): string | undefined {
+	if (source.includes("://")) return "writes a URL of its own";
+	if (!/\bconnectionString\(/.test(source)) return "does not call connectionString";
+	if (!/from "(?:\.{1,2}\/)+(?:src\/db\/)?connection-string"/.test(source)) {
+		return "does not import connectionString from src/db/connection-string";
+	}
+	return undefined;
+}
 
 const HOST = "db.test.invalid/testdb?sslmode=require";
 const USERNAME = "neondb_owner";
@@ -95,6 +122,55 @@ describe("connectionString", () => {
 			password: PASSWORD,
 		},
 	];
+
+	it.each(BUILDERS)("is the only way %s builds the string", (path) => {
+		expect(ownConnectionString(readFileSync(resolve(ROOT, path), "utf8"))).toBeUndefined();
+	});
+
+	// The check itself, against each way a file could still build the string.
+	const IMPORT = 'import { connectionString } from "../src/db/connection-string";\n';
+	// Each line is source code the check reads: `\${` keeps it from interpolating.
+	it.each([
+		["a template, postgres://", `const url = \`postgres://\${username}:\${password}@\${host}\`;`],
+		["a template, postgresql://", `url: \`postgresql://\${username}:\${password}@\${host}\`,`],
+		[
+			"its own encoding",
+			`\`postgres://\${encodeURIComponent(username)}:\${encodeURIComponent(password)}@\${host}\``,
+		],
+		["concatenation", 'const url = "postgres://" + username + ":" + password + "@" + host;'],
+		["a scheme variable", `const url = \`\${scheme}://\${username}:\${password}@\${host}\`;`],
+		["the URL API", 'const url = new URL("postgres://" + host); url.password = password;'],
+	])("rejects a file that builds it with %s", (_label, line) => {
+		expect(ownConnectionString(`${IMPORT}${line}\nconnectionString(settings);\n`)).toBeDefined();
+	});
+
+	it("rejects a file that never calls connectionString", () => {
+		expect(ownConnectionString(`${IMPORT}neon(process.env.DATABASE_URL);\n`)).toBeDefined();
+	});
+
+	it.each(["drizzle-dev", "drizzle-staging", "drizzle-production"])(
+		"%s.config.ts connects with the encoded string",
+		async (name) => {
+			vi.stubEnv("DATABASE_HOST", HOST);
+			vi.stubEnv("DATABASE_USERNAME", "p@w:secret123");
+			vi.stubEnv("DATABASE_PASSWORD", "p/w#s3cr3t-123");
+			try {
+				vi.resetModules();
+				const { default: config } = (await import(resolve(ROOT, `${name}.config.ts`))) as {
+					default: { dbCredentials: { url: string } };
+				};
+
+				expect(config.dbCredentials.url).toBe(
+					connectionString(
+						{ host: HOST, username: "p@w:secret123", password: "p/w#s3cr3t-123" },
+						"postgresql",
+					),
+				);
+			} finally {
+				vi.unstubAllEnvs();
+			}
+		},
+	);
 
 	it.each(INVALID)(
 		"throws an InvariantError with a fixed message and no value for $label",

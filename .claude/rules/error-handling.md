@@ -9,6 +9,7 @@
 | Handler | `unwrap` the service's `Result`; validation throws a `VALIDATION` `AppError` | `src/hono/api/` |
 | Middleware | Throw `AppError` or `HTTPException` — never return error JSON | `src/hono/middleware/` |
 | Renderer | `onErrorHandler` writes every error body, with `requestId` | `src/hono/middleware/error-handler.ts` |
+| Server function | Throw `AppError` for expected failures, validate with `parseRequest`, no `try`/`catch`; `serverFnErrors` (registered in `src/start.tsx`) logs and replaces anything else with a 500 `INTERNAL` `AppError` | `src/core/functions/`, `src/core/middleware/server-fn-errors.ts` |
 | Frontend | Fetch helpers throw `ApiError` via `toApiError`; branch on its `status`, `code`, `field` | `src/routes/`, `src/components/` |
 
 ## Error Classes
@@ -17,7 +18,7 @@ Every error class lives in `src/core/errors.ts`. A bare `Error` gives callers, t
 
 | Class | Throw it for | What happens |
 |-------|--------------|--------------|
-| `AppError` | A known failure the API maps to a response | `onErrorHandler` sends `{ error, code, field?, requestId }` with its status — the message reaches the client. `code` is an `ErrorCode`, one of the contract's eight: `VALIDATION`, `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `RATE_LIMITED`, `INTERNAL` |
+| `AppError` | A known failure the API maps to a response, or a server function's expected failure | `onErrorHandler` sends `{ error, code, field?, requestId }` with its status — the message reaches the client. `code` is an `ErrorCode`, one of the contract's eight: `VALIDATION`, `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `RATE_LIMITED`, `INTERNAL`. Its optional `requestId` property (not a constructor argument) is set by `serverFnErrors` on every `AppError` leaving a server function, and `appErrorAdapter` brings `message`, `code`, `status`, `field` and `requestId` to the browser as an `AppError` |
 | `HTTPException` (Hono's) | A middleware short-circuit; Hono's own middleware (`bearerAuth`, …) throws it | `{ error, code, requestId }` with its status, plus a prepared JSON body's other fields (e.g. `retryAfter`); its response's headers (e.g. `WWW-Authenticate`) are kept. `error`: the prepared JSON `error`, else its message, else a non-JSON prepared body's text, else `"Request failed"`. `code`: the prepared JSON `code`, else by status — 400 `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 429 `RATE_LIMITED`, other 4xx `BAD_REQUEST`, 5xx `INTERNAL`. Logged when its status is ≥ 500 |
 | `ApiError` | A failed fetch on the client, built with `toApiError(res, fallback)` | Keeps the API's status, code, field and `requestId` (body, else `X-Request-Id` header); falls back to `fallback` when the body is not JSON |
 | `InvariantError` | A state that means the code is wrong (wiring mistake, broken contract) | Not an `AppError`, so it becomes a logged generic 500 and its message never reaches the client |
@@ -33,8 +34,9 @@ Add a new class only when none of these fits. Let unexpected errors propagate to
   "error": { "name": "DrizzleQueryError", "message": "…", "stack": "…" } }
 ```
 
-- **What is logged:** anything that is neither an `AppError` nor an `HTTPException`, and an `HTTPException` with status ≥ 500. An `AppError` (any status) and an `HTTPException` below 500 are deliberate answers, not logged.
-- **`route`** is the route pattern, never the URL: `routePath(c, -1)` from `hono/route` in the API (not the deprecated `c.req.routePath`).
+- **What is logged:** anything that is neither an `AppError` nor an `HTTPException`, and an `HTTPException` with status ≥ 500. An `AppError` (any status) and an `HTTPException` below 500 are deliberate answers, not logged. In a server function, `redirect()`, `notFound()` and a `Response` are not logged either.
+- **`route`** is the route pattern, never the URL: `routePath(c, -1)` from `hono/route` in the API (not the deprecated `c.req.routePath`); `serverFn:<name>` in a server function (`serverFn:unknown` without a name).
+- **`requestId`** in a server function is the request's `cf-ray`, else a UUID; the error the client gets carries the same one.
 - **`error`** is `{ name, message, stack }`, always strings, whatever the thrown value's fields hold, and the function never throws. `name` is the class's name when `name` is not a non-empty string or is the inherited `"Error"` (`HTTPException`); `message` is `String(message)`, else the value's tag, else `[unprintable]`; `stack` is kept only when it is a non-empty string; a non-`Error` value is `{ name: "NonError", message }`.
 - **Redaction:** the values of the env's `SECRET_NAMES` that are 8+ characters long become `[redacted]` in `error.name`, `error.message` and `error.stack`. `SECRET_NAMES` must equal `secrets.required` in `wrangler.jsonc`; `src/secrets-contract.test.ts` fails when they differ, so add a new secret to both.
 

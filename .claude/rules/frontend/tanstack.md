@@ -12,14 +12,20 @@ paths:
 
 ## Server Functions
 
-`createServerFn` in `src/core/functions/`. Validate input with `.validator()` — `.inputValidator()` is deprecated. Middleware attaches with `.middleware([...])` (`example-functions.ts`).
+`createServerFn` in `src/core/functions/`. Middleware attaches with `.middleware([...])` (`example-functions.ts`).
+
+- **Validate with `parseRequest`** (`@/hono/validation`) inside `.validator()` (`.inputValidator()` is deprecated), typing the parameter as the schema's input so callers' `data` stays type-checked. Bad input then throws a 400 `VALIDATION` `AppError` with its `field`. Never `.validator(Schema)`: it throws a plain `Error` holding every issue as JSON, which the boundary logs and turns into a 500.
+- **Throw `AppError` for an expected failure** (not found, conflict); the client gets it as an `AppError` with `code`, `status`, `field` and `requestId`.
+- **No `try`/`catch` of their own.** `serverFnErrors`, registered in `src/start.tsx`, wraps every server function: it passes an `AppError` (with `requestId`), `redirect()`, `notFound()` and a `Response`, and logs anything else once and replaces it with a 500 `INTERNAL` `AppError`. See `docs/decisions/error-handling.md`.
 
 ```ts
 import { createServerFn } from '@tanstack/react-start'
+import type { z } from 'zod'
 import { getClient, IdParamSchema } from '@/db/client'
+import { parseRequest } from '@/hono/validation'
 
 export const getClientFn = createServerFn({ method: 'GET' })
-  .validator(IdParamSchema)
+  .validator((input: z.input<typeof IdParamSchema>) => parseRequest(IdParamSchema, input))
   .handler(({ data }) => getClient(data.id))
 ```
 

@@ -1,6 +1,6 @@
 # Decision: one error renderer, services return `Result<T>`, every error body carries `requestId`
 
-**Status:** accepted · **Applies to:** `src/hono/`, `src/core/errors.ts`, `src/core/unhandled-error.ts`, `biome.json`, `.biome-plugins/`
+**Status:** accepted · **Applies to:** `src/hono/`, `src/core/errors.ts`, `src/core/unhandled-error.ts`, `src/core/middleware/server-fn-errors.ts`, `src/start.tsx`, `biome.json`, `.biome-plugins/`
 
 ## Decision
 
@@ -33,8 +33,8 @@ this repository:
 - An unexpected error is logged as one record (#44, point 6), written by
   `logUnhandledError` in `src/core/unhandled-error.ts`, once, as
   `console.error(JSON.stringify(record))`. The API calls it from
-  `onErrorHandler`; server functions will call it from their boundary
-  middleware (#47).
+  `onErrorHandler`; server functions call it from their boundary,
+  `serverFnErrors` (below).
 
   ```json
   { "message": "unhandled_error", "requestId": "…", "method": "GET", "route": "/api/clients/:id",
@@ -62,6 +62,37 @@ this repository:
     `src/secrets-contract.test.ts` keeps equal to `secrets.required` in every
     block of `wrangler.jsonc`. Nothing else is redacted: the URL, headers and
     body are never in the record.
+- Server functions have one error boundary of their own (#44, point 8; #47):
+  `serverFnErrors` in `src/core/middleware/server-fn-errors.ts`, registered in
+  `src/start.tsx` as `functionMiddleware`, so it runs first and wraps every
+  server function's handler, validators and later middleware.
+  - An `AppError` passes, with `requestId` set. It is not logged.
+  - A `redirect()`, a `notFound()` or a `Response` passes unchanged: Start
+    throws these on purpose, for navigation.
+  - Anything else, an `Error` or a value that is not one, is logged once with
+    `logUnhandledError` and replaced by
+    `new AppError("Internal server error", "INTERNAL", 500)`, so a database
+    message never reaches the browser. The record's `method` is the server
+    function's HTTP method and its `route` is `serverFn:<name>`, the name Start's
+    compiler gives the function (`serverFn:listClients`), or `serverFn:unknown`.
+    The secrets to redact come from `env` of `cloudflare:workers`.
+  - `requestId` is the request's `cf-ray`, else a UUID, like the API's
+    generator; a browser calling a server function sends no `X-Request-Id`, so
+    none is read. The same value is in the log record and on the error.
+- `appErrorAdapter`, registered in `src/start.tsx` as a serialization adapter,
+  sends an `AppError`'s `message`, `code`, `status`, `field` and `requestId` to
+  the browser, which gets an `AppError` back. Without it, Start's
+  `ShallowErrorPlugin` sends the message only, as a plain `Error`. Start puts
+  the app's adapters ahead of the router's plugins, so this one matches first.
+  `src/core/middleware/server-fn-errors.test.ts` proves it with seroval, the
+  way Start serializes an error and its client reads it back, with and without
+  the adapter. The stack stays on the server.
+- Server functions throw `AppError` for an expected failure and need no
+  `try`/`catch` of their own. They validate input with `parseRequest`, typing
+  the parameter as the schema's input so a caller's `data` stays checked:
+  `.validator((input: z.input<typeof Schema>) => parseRequest(Schema, input))`
+  (`validateExampleInput` in `src/core/functions/example-functions.ts`). Bad
+  input is then a 400 `VALIDATION` `AppError` with its `field`.
 - `ErrorCode` (`src/core/errors.ts`) holds the contract's eight core codes:
   `VALIDATION`, `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`,
   `CONFLICT`, `RATE_LIMITED`, `INTERNAL`. `toApiError` keeps those and drops
@@ -88,6 +119,13 @@ things were wrong with that:
 - **Rules lived in handlers.** `PUT /api/clients/:id` with a taken email
   returned a 500, because only the `POST` handler checked for a unique
   violation. A test reproduced that too.
+
+Server functions had no boundary. An error one threw reached the browser as
+`new Error(message)`: `ShallowErrorPlugin` serializes the message of any
+`Error`, so an `AppError` lost its `code`, `status` and `field`, and a
+`DrizzleQueryError` sent its SQL. `listClients` guarded itself with a
+`try`/`catch` that logged and rethrew; a server function without one leaked
+the database's message.
 
 The lint plugins in `.biome-plugins/` were rewrite-only (`=> .`) and never
 reported anything. `src/error-classes.test.ts` was the only real enforcement of
@@ -126,6 +164,15 @@ reported anything. `src/error-classes.test.ts` was the only real enforcement of
   call to wrap its payload in `JSON.stringify`.
 - **Redact short secret values too.** Rejected. A 4-character username such as
   `neon` would turn every mention of the provider into `[redacted]`.
+- **A `try`/`catch` in each server function**, as `listClients` had. Rejected.
+  The one a new server function forgets sends a raw database message to the
+  browser.
+- **Server functions return `Result<T>`** instead of throwing across the
+  boundary. Kept as the fallback only, should Start stop putting app adapters
+  ahead of `ShallowErrorPlugin`: it changes every server function's signature.
+- **Start's `.validator(Schema)`.** Rejected. A failed Zod schema throws a plain
+  `Error` whose message is the JSON of every issue, which the boundary has to
+  treat as unexpected: a logged 500 for a user's typo.
 - **Keep throwing `AppError` from handlers, with no service layer.** Rejected.
   Expected failures would stay invisible in signatures, and rules would keep
   being duplicated per handler, which is how the `PUT` 409 was missed.
@@ -151,6 +198,11 @@ a branch on every call.
 - **A caller chooses its own `requestId`.** A well-formed `X-Request-Id` is
   trusted, so a client can reuse or collide ids in logs. It is a correlation
   aid, not an audit identifier.
+- **A server function's unexpected failure reads "Internal server error"**,
+  where `listClients` used to say "Failed to fetch clients". The `requestId` on
+  the error is what ties it to the log.
+- **The adapter depends on Start's plugin order**, which is Start's internal
+  choice. The round-trip test fails if an upgrade (#43) changes it.
 - **A secret shorter than 8 characters reaches the log in clear**, and so does
   any secret not declared in `secrets.required`. Redaction is a net for a
   driver echoing its credentials, not a guarantee.

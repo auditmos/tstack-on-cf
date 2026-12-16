@@ -63,4 +63,39 @@ describe("apiHono not found", () => {
 			expect(await res.json()).toStrictEqual({ error: "Not found", code: "NOT_FOUND", requestId });
 		},
 	);
+
+	// Hono answers HEAD by dispatching GET and dropping the body, so the GET's
+	// status and headers are what a HEAD gets.
+	it("answers HEAD on an unknown path with 404, the JSON content type and an empty body", async () => {
+		const { res } = await send("HEAD", "/api/nope");
+
+		expect(res.status).toBe(404);
+		expect(res.headers.get("content-type")).toBe("application/json");
+		expect(await res.text()).toBe("");
+	});
+
+	// A 404 is a deliberate answer, an AppError, so it is never logged.
+	it.each([...NOT_FOUND_REQUESTS, ["an unknown path", "HEAD", "/api/nope"]])(
+		"does not log %s (%s %s)",
+		async (_form, method, path) => {
+			const { res, logs } = await send(method, path);
+
+			expect(res.status).toBe(404);
+			expect(logs).toEqual([]);
+		},
+	);
+
+	it.each(NOT_FOUND_REQUESTS)(
+		"sends a caller's well-formed X-Request-Id back in the body for %s (%s %s)",
+		async (_form, method, path) => {
+			const { res } = await send(method, path, { "x-request-id": "trace-404" });
+
+			expect(res.headers.get("x-request-id")).toBe("trace-404");
+			expect(await res.json()).toStrictEqual({
+				error: "Not found",
+				code: "NOT_FOUND",
+				requestId: "trace-404",
+			});
+		},
+	);
 });

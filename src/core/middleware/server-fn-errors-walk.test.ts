@@ -176,6 +176,26 @@ const NOTHING_TO_WRAP: [string, () => unknown][] = [
 	["a RawStream", () => ({ raw: new RawStream(new ReadableStream<Uint8Array>()) })],
 ];
 
+describe("serverFnErrors walking one object referenced many times", () => {
+	it("walks an array holding one object 30 000 times in under 500 ms, and wraps its promise once", async () => {
+		const shared = { later: rejectSoon(new Error(LEAK)) };
+		const list = new Array<unknown>(30_000).fill(shared);
+		const started = performance.now();
+		const returned = await callServerFn({ list });
+		const took = performance.now() - started;
+		const [first, last] = [
+			(returned.result as { list: Bag[] }).list[0],
+			(returned.result as { list: Bag[] }).list[29_999],
+		];
+		await new Promise((resolve) => setTimeout(resolve, 10));
+
+		expect(took).toBeLessThan(500);
+		expect(first).toBe(last);
+		expect(first?.later).not.toBe(shared.later);
+		expect(errorSpy).toHaveBeenCalledTimes(1);
+	});
+});
+
 describe("serverFnErrors on a result with nothing to wrap", () => {
 	it.each(NOTHING_TO_WRAP)(
 		"%s: the boundary returns Start's context object, the value unchanged, and logs nothing",

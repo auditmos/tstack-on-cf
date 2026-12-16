@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 const DEMO_FILES = [
 	"src/core/middleware/example-middleware.ts",
 	"src/core/functions/example-functions.ts",
+	"src/core/functions/example-input.ts",
 	"src/components/demo/middleware-demo.tsx",
 	"src/components/demo/index.ts",
 ] as const;

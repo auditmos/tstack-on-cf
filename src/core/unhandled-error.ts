@@ -58,6 +58,14 @@ function redact(text: string, secrets: string[]): string {
 }
 
 /**
+ * `text` with `env`'s secrets redacted as {@link logUnhandledError} redacts
+ * them, for another log line that may carry a driver's message (the readiness check).
+ */
+export function redactSecrets(text: string, env: unknown): string {
+	return redact(text, secretValues(env));
+}
+
+/**
  * `String(value)`; else its tag, when it cannot become a string
  * (`Object.create(null)`, a `toString` that throws); else `[unprintable]`
  * (a revoked proxy), so logging never throws.

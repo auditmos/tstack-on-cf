@@ -12,7 +12,7 @@ healthEndpoint.get("/live", (c) => {
 });
 
 healthEndpoint.get("/ready", async (c) => {
-	const database = await checkDatabase();
+	const database = await checkDatabase(c.env);
 	const response: ReadinessResponse = {
 		status: database === "connected" ? "ok" : "degraded",
 		env: c.env.CLOUDFLARE_ENV,

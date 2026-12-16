@@ -20,24 +20,43 @@ import { logUnhandledError } from "@/core/unhandled-error";
  */
 export const serverFnErrors = createMiddleware({ type: "function" }).server(
 	async ({ next, method, serverFnMeta }) => {
+		// Start's types say the name is always there; the record must not depend on that.
+		const where = { method, route: `serverFn:${serverFnMeta?.name ?? "unknown"}` };
+		let result: Awaited<ReturnType<typeof next>>;
 		try {
-			return await next();
+			result = await next();
 		} catch (error) {
-			if (isRedirect(error) || isNotFound(error) || error instanceof Response) throw error;
-			const requestId = getRequestHeader("cf-ray") ?? crypto.randomUUID();
-			if (error instanceof AppError) {
-				error.requestId = requestId;
-				throw error;
-			}
-			// Start's types say the name is always there; the record must not depend on that.
-			const route = `serverFn:${serverFnMeta?.name ?? "unknown"}`;
-			logUnhandledError(error, { requestId, method, route }, env);
-			const internal = new AppError("Internal server error", "INTERNAL", 500);
-			internal.requestId = requestId;
-			throw internal;
+			throw forClient(error, where);
 		}
+		if (threwFalsy(result)) throw forClient(result.error, where);
+		return result;
 	},
 );
+
+/**
+ * Start's chain rethrows only a truthy error (`if (result.error) throw`), so a
+ * thrown `null`, `""`, `0`, `false` or `NaN` comes back as the result's
+ * `error`. A thrown `undefined` cannot be told from no error at all.
+ */
+function threwFalsy(result: unknown): result is { error: unknown } {
+	return (
+		typeof result === "object" && result !== null && "error" in result && result.error !== undefined
+	);
+}
+
+/** What the client gets for `error`, thrown inside the server function at `where`; logs it when unexpected. */
+function forClient(error: unknown, where: { method: string; route: string }): unknown {
+	if (isRedirect(error) || isNotFound(error) || error instanceof Response) return error;
+	const requestId = getRequestHeader("cf-ray") ?? crypto.randomUUID();
+	if (error instanceof AppError) {
+		error.requestId = requestId;
+		return error;
+	}
+	logUnhandledError(error, { requestId, ...where }, env);
+	const internal = new AppError("Internal server error", "INTERNAL", 500);
+	internal.requestId = requestId;
+	return internal;
+}
 
 /**
  * Carries an `AppError` from a server function to the browser as an `AppError`.

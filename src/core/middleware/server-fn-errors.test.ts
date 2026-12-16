@@ -52,9 +52,15 @@ async function thrownBy(next: () => Promise<unknown>, name?: string | null): Pro
 	expect.fail("serverFnErrors resolved; expected it to throw");
 }
 
-function throwing(value: unknown): () => Promise<never> {
+/**
+ * `next` as Start's chain answers when the rest of it throws `value`: its
+ * `userNext` rethrows a truthy error, but resolves with `{ error: value }` for
+ * a falsy one (`null`, `""`, `0`, `false`), which the boundary must still see.
+ */
+function chainThrowing(value: unknown): () => Promise<unknown> {
 	return async () => {
-		throw value;
+		if (value) throw value;
+		return { context: {}, error: value };
 	};
 }
 
@@ -85,7 +91,7 @@ describe("serverFnErrors", () => {
 
 	it("rethrows an AppError unchanged but for requestId, the request's cf-ray, and logs nothing", async () => {
 		const appError = new AppError("Email already exists", "CONFLICT", 409, "email");
-		const thrown = await thrownBy(throwing(appError));
+		const thrown = await thrownBy(chainThrowing(appError));
 		expect(thrown).toBe(appError);
 		expect(thrown).toMatchObject({
 			message: "Email already exists",
@@ -99,7 +105,7 @@ describe("serverFnErrors", () => {
 
 	it("replaces anything else with a 500 INTERNAL AppError and logs it once, redacted", async () => {
 		const dbError = new Error(`Failed query: select … params: ${DATABASE_PASSWORD}`);
-		const thrown = await thrownBy(throwing(dbError));
+		const thrown = await thrownBy(chainThrowing(dbError));
 
 		expect(thrown).toBeInstanceOf(AppError);
 		expect(thrown).toMatchObject({
@@ -128,7 +134,7 @@ describe("serverFnErrors", () => {
 
 	it("sends the client neither the SQL nor the password", async () => {
 		const thrown = await thrownBy(
-			throwing(new Error(`Failed query: params: ${DATABASE_PASSWORD}`)),
+			chainThrowing(new Error(`Failed query: params: ${DATABASE_PASSWORD}`)),
 		);
 		const plugins = [makeSerovalPlugin(appErrorAdapter), ...createDefaultSerovalPlugins()];
 		const wire = JSON.stringify(await toCrossJSONAsync(thrown, { refs: new Map(), plugins }));
@@ -138,17 +144,19 @@ describe("serverFnErrors", () => {
 	});
 
 	it("names the route after the server function, serverFn:unknown when Start gives no name", async () => {
-		await thrownBy(throwing(new Error("boom")), "examplefunction");
+		await thrownBy(chainThrowing(new Error("boom")), "examplefunction");
 		expect(loggedRecord().route).toBe("serverFn:examplefunction");
 		errorSpy.mockClear();
 
-		await expect(runBoundary(throwing(new Error("boom")), null)).rejects.toBeInstanceOf(AppError);
+		await expect(runBoundary(chainThrowing(new Error("boom")), null)).rejects.toBeInstanceOf(
+			AppError,
+		);
 		expect(loggedRecord().route).toBe("serverFn:unknown");
 	});
 
 	it("without a cf-ray header uses one UUID for the thrown error and the record", async () => {
 		headers.values = {};
-		const thrown = (await thrownBy(throwing(new Error("boom")))) as AppError;
+		const thrown = (await thrownBy(chainThrowing(new Error("boom")))) as AppError;
 		expect(thrown.requestId).toMatch(UUID);
 		expect(loggedRecord().requestId).toBe(thrown.requestId);
 	});
@@ -156,25 +164,53 @@ describe("serverFnErrors", () => {
 	it("without a cf-ray header gives a passing AppError a UUID too", async () => {
 		headers.values = {};
 		const thrown = (await thrownBy(
-			throwing(new AppError("Not found", "NOT_FOUND", 404)),
+			chainThrowing(new AppError("Not found", "NOT_FOUND", 404)),
 		)) as AppError;
 		expect(thrown.requestId).toMatch(UUID);
 		expect(errorSpy).not.toHaveBeenCalled();
 	});
 
-	it("logs a thrown string as NonError and replaces it like any other non-AppError", async () => {
-		const thrown = await thrownBy(throwing("boom"));
-		expect(thrown).toBeInstanceOf(AppError);
-		expect(thrown).toMatchObject({
-			message: "Internal server error",
-			code: "INTERNAL",
-			status: 500,
-		});
-		expect(loggedRecord()).toMatchObject({
-			requestId: CF_RAY,
-			route: "serverFn:listClients",
-			error: { name: "NonError", message: "boom" },
-		});
+	// Every value JavaScript can throw that is not an AppError, nor Start's
+	// redirect, notFound or Response: truthy ones reach the boundary as a
+	// rejection, falsy ones as the chain's `error`. A thrown `undefined` cannot be
+	// told from a function that returns nothing, so it is not in the table.
+	it.each([
+		["an Error", new Error("boom"), "Error", "boom"],
+		["a TypeError", new TypeError("boom"), "TypeError", "boom"],
+		["the string 'boom'", "boom", "NonError", "boom"],
+		["an object", { sql: "select secret" }, "NonError", "[object Object]"],
+		["a number", 42, "NonError", "42"],
+		["null", null, "NonError", "null"],
+		["an empty string", "", "NonError", ""],
+		["0", 0, "NonError", "0"],
+		["-0", -0, "NonError", "0"],
+		["0n", 0n, "NonError", "0"],
+		["false", false, "NonError", "false"],
+		["NaN", Number.NaN, "NonError", "NaN"],
+	])(
+		"logs %s once and replaces it with a 500 INTERNAL AppError",
+		async (_label, value, name, message) => {
+			const thrown = await thrownBy(chainThrowing(value));
+			expect(thrown).toBeInstanceOf(AppError);
+			expect(thrown).toMatchObject({
+				message: "Internal server error",
+				code: "INTERNAL",
+				status: 500,
+				requestId: CF_RAY,
+			});
+			expect(JSON.stringify({ ...(thrown as AppError) })).not.toContain("select secret");
+			expect(loggedRecord()).toMatchObject({
+				requestId: CF_RAY,
+				route: "serverFn:listClients",
+				error: { name, message },
+			});
+		},
+	);
+
+	it("returns a result whose error is undefined: nothing was thrown", async () => {
+		const result = { context: {}, result: undefined, error: undefined };
+		await expect(runBoundary(async () => result)).resolves.toBe(result);
+		expect(errorSpy).not.toHaveBeenCalled();
 	});
 
 	it.each([
@@ -183,7 +219,7 @@ describe("serverFnErrors", () => {
 		["a Response", () => new Response(null, { status: 204 })],
 	])("passes %s through unchanged and logs nothing", async (_label, make) => {
 		const value = make();
-		const thrown = await thrownBy(throwing(value));
+		const thrown = await thrownBy(chainThrowing(value));
 		expect(thrown).toBe(value);
 		expect(thrown).not.toHaveProperty("requestId");
 		expect(errorSpy).not.toHaveBeenCalled();

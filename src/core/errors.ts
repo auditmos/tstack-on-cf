@@ -13,6 +13,13 @@ const ERROR_CODES = [
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
 export class AppError extends Error {
+	/**
+	 * The id the server-function boundary (`serverFnErrors`) logged the request
+	 * under, set on every `AppError` that crosses it; the API sends its own in
+	 * the response body instead.
+	 */
+	requestId?: string;
+
 	constructor(
 		message: string,
 		public code: ErrorCode,

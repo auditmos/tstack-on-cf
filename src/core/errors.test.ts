@@ -44,6 +44,14 @@ describe("AppError", () => {
 		expect(err.status).toBe(500);
 		expect(err.field).toBeUndefined();
 	});
+
+	it("has no requestId until the server-function boundary sets one", () => {
+		const err = new AppError("Email already exists", "CONFLICT", 409, "email");
+		expect(err.requestId).toBeUndefined();
+		err.requestId = "req-1";
+		expect(err.requestId).toBe("req-1");
+		expect(err.field).toBe("email");
+	});
 });
 
 describe("isUniqueViolation", () => {

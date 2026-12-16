@@ -293,6 +293,9 @@ importers:
       semantic-release:
         specifier: ^25.0.9
         version: 25.0.9(supports-color@10.2.2)(typescript@5.9.3)
+      seroval:
+        specifier: ^1.6.7
+        version: 1.6.7
       simple-git-hooks:
         specifier: ^2.14.0
         version: 2.14.0

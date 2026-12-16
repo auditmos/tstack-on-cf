@@ -9,24 +9,23 @@
 ## Rules
 
 ### General
-- [General TypeScript & Cloudflare](.claude/rules/general.md): Type safety, error handling, naming, array access, bug fix workflow
-- [Cloudflare Deployment](.claude/rules/cloudflare-deployment.md): Hostname separation, custom domains, SSL/TLS, Vite plugin environments
-- [Error Handling](.claude/rules/error-handling.md): Drizzle error unwrapping, Result pattern, AppError flow
-- [Atomic Imports](.claude/rules/atomic-imports.md): Combine import + usage in one Edit (PostToolUse cleanup)
+- [General TypeScript](.claude/rules/general.md): Type safety, indexed access, naming, bug fix workflow
+- [Cloudflare Deployment](.claude/rules/cloudflare-deployment.md): Custom domains, HTTPS and SSL/TLS, CLOUDFLARE_ENV builds, redirect-loop debugging
+- [Error Handling](.claude/rules/error-handling.md): Error classes, Drizzle error unwrapping, Result pattern, error responses
+- [Atomic Symbol Edits](.claude/rules/atomic-imports.md): Define a symbol in the same Edit as its first use (PostToolUse `_` renames)
 - [Deep Modules](.claude/rules/deep-modules.md): Narrow interface, hidden implementation; module boundaries
 
 ### api
-- [Hono](.claude/rules/api/hono.md): Handler/service/query pattern, middleware chain, Result type
-- [Cloudflare Workers](.claude/rules/api/cloudflare-workers.md): Worker patterns, bindings, WorkerEntrypoint
+- [Hono](.claude/rules/api/hono.md): Endpoint factory, auth seam, request validation, error rendering, response shapes
+- [Cloudflare Workers](.claude/rules/api/cloudflare-workers.md): Worker entry, env bindings, secrets, request handling
 
 ### db
-- [Drizzle ORM](.claude/rules/db/drizzle.md): Schema definitions, migrations, query patterns
-- [Zod Validation](.claude/rules/db/zod.md): Schema naming conventions, request/response patterns
-- [Neon Postgres](.claude/rules/db/neon.md): Serverless DB connection patterns
+- [Drizzle ORM](.claude/rules/db/drizzle.md): Domain modules, tables, query layer, migrations
+- [Zod Validation](.claude/rules/db/zod.md): Schema naming, Zod 4 API, validation, server function boundary
+- [Neon Postgres](.claude/rules/db/neon.md): HTTP driver connection, no transactions (use batch), env vars, seeds
 
 ### frontend
-- [TanStack](.claude/rules/frontend/tanstack.md): Router, Query, server functions, SSR patterns
-- [React](.claude/rules/frontend/react.md): Component patterns, hooks
-- [UI](.claude/rules/frontend/ui.md): Component library patterns
-- [shadcn/tweakcn](.claude/rules/frontend/shadcn-tweakcn.md): UI primitives
-- [Forms](.claude/rules/frontend/form-patterns.md): Form validation and submission
+- [TanStack](.claude/rules/frontend/tanstack.md): Server functions, file routing, query-cache data loading, search params
+- [UI](.claude/rules/frontend/ui.md): Components, theme awareness, layout
+- [shadcn/tweakcn](.claude/rules/frontend/shadcn-tweakcn.md): Theme variables, available variants, installing a tweakcn theme
+- [Forms](.claude/rules/frontend/form-patterns.md): FormData + useMutation, field-level API errors, mutate vs mutateAsync

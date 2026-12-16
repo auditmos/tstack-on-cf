@@ -3,69 +3,42 @@ paths:
   - "src/db/**/*.ts"
 ---
 
-# Zod Rules
+# Zod Rules (Zod 4)
 
 ## Schema Definition
 
-- Define schemas in `{domain}/schema.ts`
-- Derive types with `z.infer<typeof Schema>`
-- Name schemas in PascalCase ending in `Schema`, as `src/db/client/schema.ts` does (`ClientCreateRequestSchema`, `IdParamSchema`)
+- Define schemas in `{domain}/schema.ts`, export the public ones from `{domain}/index.ts`
+- PascalCase ending in `Schema` (`ClientCreateRequestSchema`, `IdParamSchema`)
+- Derive types with `z.infer<typeof Schema>`; never restate them as interfaces
 
-```ts
-export const UserSchema = z.object({
-  id: z.string().uuid(),
-  email: z.string().email(),
-  name: z.string().min(1).max(100),
-})
+Use the Zod 4 top-level formats — the string methods are deprecated:
 
-export type User = z.infer<typeof UserSchema>
-```
+| Use | Not |
+|-----|-----|
+| `z.uuid()`, `z.email()`, `z.url()` | `z.string().uuid()`, `.email()`, `.url()` |
+| `z.iso.datetime()` | `z.string().datetime()` |
+| `A.extend(B.shape)` | `A.merge(B)` |
+| `z.flattenError(err)` / `z.treeifyError(err)` | `err.flatten()` / `err.format()` |
 
-## Validation Patterns
+Compose with `.extend()`, `.pick()` / `.omit()`, `.partial()`.
 
-- Use `safeParse()` for error handling, not `parse()`
-- Return structured results, don't throw
+## Validation
 
-```ts
-const result = UserSchema.safeParse(input)
-if (!result.success) {
-  return { ok: false, errors: result.error.flatten() }
-}
-return { ok: true, data: result.data }
-```
+- At the API boundary, `parseRequest` / `parseJsonBody` (`src/hono/validation.ts`) throw a `VALIDATION` `AppError` — see `api/hono.md`
+- Where a caller must branch on failure without try/catch, `safeParse()` and return `Result<T>` from `@/core/errors`
+- Never put Zod's `error.message` in a response: it is a JSON dump of every issue
 
-## Schema Composition
-
-- Use `.extend()` to add fields
-- Use `.pick()` / `.omit()` for partial schemas
-- Use `.merge()` to combine schemas
-- Use `.partial()` for optional fields
-
-```ts
-const UserCreateRequestSchema = UserSchema.omit({ id: true })
-const UserUpdateRequestSchema = UserSchema.partial().required({ id: true })
-```
-
-## When Zod vs When Interface
+## When Zod vs Interface
 
 | Boundary | Use | Why |
 |----------|-----|-----|
-| External API responses | Zod schema + `z.infer` | Runtime data is untrusted — `safeParse` catches shape mismatches |
-| Internal module types (no I/O) | `interface` / `type` | No runtime data to validate, TS compiler is enough |
-| Request input (forms, params) | Zod schema + `z.infer` | User input is untrusted |
+| Request input, external API responses | Zod schema + `z.infer` | Runtime data is untrusted |
+| Internal module types (no I/O) | `interface` / `type` | Nothing to validate at runtime |
 
-- Derive types from schemas (`z.infer`), never duplicate as separate interfaces
+## Server Function Boundary
 
-## Serialization Boundary (TanStack Start)
+TanStack Start serializes server function data with seroval: `Date`, `Map`, `Set` survive the trip. Its types reject `unknown`, so never return `z.unknown()` data — use `z.json()` for arbitrary JSON blobs.
 
-Zod types that cross server→client boundary via `createServerFn` get JSON-serialized.
+## Drizzle
 
-- **Never** use `z.unknown()` in schemas consumed by server functions
-- Use `z.json()` for arbitrary JSON blobs (produces `JsonValue` — fully serializable)
-- Use `z.string().datetime()` or `z.coerce.date()` for dates (JSON serializes `Date` as ISO string)
-
-## Integration with Drizzle
-
-- Create separate Zod schemas for validation (don't derive from Drizzle)
-- Use Zod for input validation, Drizzle types for DB operations
-- Keep schemas in sync manually or via codegen
+Zod schemas are written by hand, not derived from tables. Domain types come from Zod (`Client = z.infer<...>`); `table.ts` exports the table only.

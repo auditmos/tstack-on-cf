@@ -1,3 +1,12 @@
+---
+paths:
+  - "wrangler.jsonc"
+  - "package.json"
+  - "vite.config.ts"
+  - ".github/workflows/**"
+  - "docs/release-runbook.md"
+---
+
 # Cloudflare Deployment Rules
 
 ## Custom Domains vs Routes

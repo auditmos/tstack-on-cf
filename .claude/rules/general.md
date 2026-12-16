@@ -2,19 +2,14 @@
 
 ## Type Safety
 
-- Never use `any`—create explicit interfaces/types
-- Prefer `unknown` over `any`, narrow with type guards
+- Prefer `unknown` over `any` (Biome rejects `any`), narrow with type guards
 - Use `satisfies` for type-safe object literals with inference
 - Use `as const` for readonly literal types
-- Prefer discriminated unions over boolean flags
+- Prefer discriminated unions over boolean flags — `Result<T>` in `src/core/errors.ts` is the model
 
-```ts
-// Good: discriminated union
-type Result<T> = { ok: true; data: T } | { ok: false; error: Error }
+## Indexed Access
 
-// Bad: boolean flag
-type Result<T> = { success: boolean; data?: T; error?: Error }
-```
+`noUncheckedIndexedAccess` is on: `array[i]` and `record[key]` are `T | undefined`. Use `for...of` when the index isn't needed, destructure (`const [first] = rows`), or guard. Don't silence it with `!`.
 
 ## Error Handling
 
@@ -22,41 +17,11 @@ Throw a named class from `src/core/errors.ts`, never a bare `Error` — which cl
 
 ## Naming
 
-- Interfaces: `PascalCase` (no `I` prefix)
-- Types: `PascalCase`
+- Interfaces and types: `PascalCase` (no `I` prefix)
 - Functions/variables: `camelCase`
 - Constants: `UPPER_SNAKE_CASE` for true constants
 - Files: `kebab-case.ts`
 - Explicit return types on public APIs
-
-## Array Access
-
-- Always guard `array[i]` access — it returns `T | undefined`
-- Use `for...of` when index isn't needed
-- When index IS needed, add a guard:
-
-```ts
-// Bad
-for (let i = 0; i < items.length; i++) {
-  doSomething(items[i].name) // possibly undefined
-}
-
-// Good
-for (const item of items) {
-  doSomething(item.name)
-}
-
-// Good (when index needed)
-for (let i = 0; i < items.length; i++) {
-  const item = items[i]
-  if (!item) continue
-  doSomething(item.name)
-}
-```
-
-# Universal Cloudflare Rules
-
-- Use `wrangler.jsonc` instead of `wrangler.toml` for configuration
 
 # Universal Programming Rules
 

@@ -1,11 +1,9 @@
-# Atomic Import Edits
+# Atomic Symbol Edits
 
-PostToolUse hooks (biome, eslint, etc.) may auto-delete "unused" imports between sequential edits.
+The PostToolUse hook in `.claude/settings.json` runs `biome check --write --unsafe --skip=correctness/noUnusedImports` after every Edit/Write. Unused imports survive it; unused functions, classes and variables do not — `noUnusedVariables`'s unsafe fix renames them with a `_` prefix (`helper` → `_helper`), and the next edit that calls `helper` points at nothing.
 
-**Always combine import additions with their usage in a single Edit call.**
+**Add a new function, class or variable in the same Edit as its first use.**
 
-If the edit is too large for one call:
-1. Add the usage/code FIRST (even if it has import errors temporarily)
-2. Add the import SECOND — now it's immediately "used" and won't be removed
+If that is too large for one call, add the usage first, then the definition.
 
-Never add an import in one Edit and its usage in a separate Edit.
+After a multi-edit change, grep the touched files for `_`-prefixed names you did not write.

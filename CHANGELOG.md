@@ -1,3 +1,29 @@
+# [2.3.0](https://github.com/auditmos/tstack-on-cf/compare/v2.2.0...v2.3.0) (2026-12-16)
+
+
+### Bug Fixes
+
+* **core:** examplefunction's validator lives in its own module, so Zod stays off the landing page ([#47](https://github.com/auditmos/tstack-on-cf/issues/47)) ([1629883](https://github.com/auditmos/tstack-on-cf/commit/1629883e025d944adf56efa9f0ce22dc08f31d7d))
+* **core:** one requestId per request, also when a server function calls another ([#47](https://github.com/auditmos/tstack-on-cf/issues/47)) ([a9e45a7](https://github.com/auditmos/tstack-on-cf/commit/a9e45a7cfe5013454cb661929f20ed5d436c52ec))
+* **core:** serverFnErrors logs and replaces a thrown null, "", 0, false or NaN ([#47](https://github.com/auditmos/tstack-on-cf/issues/47)) ([19c691e](https://github.com/auditmos/tstack-on-cf/commit/19c691e7d30a881e436434c0cd2af44a24801733))
+* **core:** the unhandled_error logger never throws, whatever an error's fields hold ([#46](https://github.com/auditmos/tstack-on-cf/issues/46)) ([5a9bd64](https://github.com/auditmos/tstack-on-cf/commit/5a9bd64efc05e71bb174d760f1d44dfa3936440f))
+
+
+### Features
+
+* **api:** an HTTPException keeps its prepared JSON body's error, code and fields ([#45](https://github.com/auditmos/tstack-on-cf/issues/45)) ([b57f716](https://github.com/auditmos/tstack-on-cf/commit/b57f716524b1b8824b89e179602f4e8b53511803))
+* **api:** an HTTPException's body carries the code for its status ([#45](https://github.com/auditmos/tstack-on-cf/issues/45)) ([ccc95bd](https://github.com/auditmos/tstack-on-cf/commit/ccc95bdecc62b4834a3bfba6000bd4ae43d0d5fe))
+* **api:** an unexpected error logs one unhandled_error record with method, route and error ([#46](https://github.com/auditmos/tstack-on-cf/issues/46)) ([c4791e0](https://github.com/auditmos/tstack-on-cf/commit/c4791e077ffced90aed4b12040551957d313527d))
+* **api:** log an HTTPException of status 500+ under its class name; never an AppError ([#46](https://github.com/auditmos/tstack-on-cf/issues/46)) ([3be01a2](https://github.com/auditmos/tstack-on-cf/commit/3be01a2baa9f4a61ac92b27760f392962500307e))
+* **api:** the generic 500 carries code INTERNAL ([#45](https://github.com/auditmos/tstack-on-cf/issues/45)) ([23d919b](https://github.com/auditmos/tstack-on-cf/commit/23d919b737e038cd7f5956bf3bde88d689c1111f))
+* **api:** the unhandled_error record redacts the Worker's secret values of 8+ characters ([#46](https://github.com/auditmos/tstack-on-cf/issues/46)) ([72a319f](https://github.com/auditmos/tstack-on-cf/commit/72a319fe83344fadaeae65f394f164ff9b03752c))
+* **core:** a thrown non-Error logs as NonError, and an Error without a stack omits it ([#46](https://github.com/auditmos/tstack-on-cf/issues/46)) ([679f134](https://github.com/auditmos/tstack-on-cf/commit/679f134795c49b4d9e419269cacf35b78f6d4836))
+* **core:** AppError carries requestId, and appErrorAdapter round-trips it through Start's serializer ([#47](https://github.com/auditmos/tstack-on-cf/issues/47)) ([01a9c7b](https://github.com/auditmos/tstack-on-cf/commit/01a9c7bd681107a6b57539cdf7a9e1ca28273a51))
+* **core:** examplefunction validates with parseRequest, so bad input is a 400 VALIDATION with its field ([#47](https://github.com/auditmos/tstack-on-cf/issues/47)) ([e0612e6](https://github.com/auditmos/tstack-on-cf/commit/e0612e6eaf03a68e88d977c23cdd510f1160387e))
+* **core:** serverFnErrors, one boundary that logs and replaces what a server function throws unexpectedly ([#47](https://github.com/auditmos/tstack-on-cf/issues/47)) ([1483f94](https://github.com/auditmos/tstack-on-cf/commit/1483f94f0dcf284d9bb5e6ca7c5a8403aec12152))
+* **errors:** the contract's eight core error codes ([#45](https://github.com/auditmos/tstack-on-cf/issues/45)) ([add2592](https://github.com/auditmos/tstack-on-cf/commit/add25929b49d498c648a97a7c5536eccb83bdf14))
+* **start:** register serverFnErrors and appErrorAdapter in src/start.tsx ([#47](https://github.com/auditmos/tstack-on-cf/issues/47)) ([ba2fb87](https://github.com/auditmos/tstack-on-cf/commit/ba2fb872084348c3ef50c4c6cc83a2e57a4aa49f))
+
 # [2.2.0](https://github.com/auditmos/tstack-on-cf/compare/v2.1.0...v2.2.0) (2026-12-16)
 
 

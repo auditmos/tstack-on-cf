@@ -71,11 +71,12 @@ this repository:
     throws on an error whose `message` is not a string.
 - Invalid database settings fail at the first database use, not before (#51).
   `initDatabase` only records the settings, so `src/server.ts` has no error
-  handling of its own; `getDb` builds the connection with `connectionString`
-  (`src/db/connection-string.ts`). When a setting has no value (empty, or a
+  handling of its own; `getDb` opens the connection with `connectDatabase`
+  (`src/db/connection-string.ts`), which builds the string with
+  `connectionString`, and so does `scripts/seed.ts`. When a setting has no value (empty, or a
   secret never set, which is `undefined` whatever `Env` says), a credential
   cannot be encoded (a lone surrogate), the string is not a valid URL or
-  `neon()` rejects it, `getDb` throws an `InvariantError` with one fixed
+  `neon()` rejects it, `connectDatabase` throws an `InvariantError` with one fixed
   message that names `DATABASE_HOST`, `DATABASE_USERNAME` and
   `DATABASE_PASSWORD` and holds no value. The library's error is dropped, not
   kept as `cause`: `neon()`'s message is the whole connection string. A request

@@ -1,5 +1,7 @@
 // Imported by relative path from `scripts/seed.ts` and the drizzle configs,
 // which run outside the Vite alias: nothing here may import from `@/`.
+import { neon } from "@neondatabase/serverless";
+import { drizzle } from "drizzle-orm/neon-http";
 import { InvariantError } from "../core/errors";
 
 /**
@@ -36,6 +38,22 @@ export function connectionString(
 	const url = build(settings, scheme);
 	if (url === undefined) throw new InvariantError(INVALID_DATABASE_SETTINGS);
 	return url;
+}
+
+/**
+ * The Neon HTTP connection for these settings: how the Worker (`getDb()`) and
+ * `scripts/seed.ts` open one. Throws what {@link connectionString} throws, and
+ * the same error when `neon()` rejects a string `new URL` accepts (`%zz` or an
+ * encoded space in the host, an invalid IPv4 address): `neon()`'s own message
+ * is the whole string, so it is replaced, not kept as the cause.
+ */
+export function connectDatabase(settings: DatabaseSettings): ReturnType<typeof drizzle> {
+	const url = connectionString(settings);
+	try {
+		return drizzle(neon(url));
+	} catch {
+		throw new InvariantError(INVALID_DATABASE_SETTINGS);
+	}
 }
 
 function build({ host, username, password }: DatabaseSettings, scheme: string): string | undefined {

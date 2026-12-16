@@ -1,7 +1,5 @@
-import { neon } from "@neondatabase/serverless";
-import { drizzle } from "drizzle-orm/neon-http";
 import { clients } from "../src/db/client/table";
-import { connectionString } from "../src/db/connection-string";
+import { connectDatabase } from "../src/db/connection-string";
 
 const host = process.env.DATABASE_HOST;
 const username = process.env.DATABASE_USERNAME;
@@ -26,7 +24,7 @@ const sampleClients = [
 ];
 
 async function seed() {
-	const db = drizzle(neon(connectionString({ host, username, password })));
+	const db = connectDatabase({ host, username, password });
 
 	console.log("Seeding database...");
 	await db.insert(clients).values(sampleClients).onConflictDoNothing();

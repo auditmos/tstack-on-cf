@@ -3,7 +3,13 @@ import { resolve } from "node:path";
 import { vi } from "vitest";
 import { AppError, InvariantError } from "@/core/errors";
 import { INVALID_DATABASE_SETTINGS } from "./connection-string";
-import { SETTINGS_WITHOUT_VALUE } from "./database-settings.fixture";
+import {
+	HOSTS_WITHOUT_CONNECTION,
+	holdsTestCredential,
+	SETTINGS_WITHOUT_VALUE,
+	TEST_PASSWORD,
+	TEST_USERNAME,
+} from "./database-settings.fixture";
 import { getDb } from "./setup";
 
 describe("src/db/setup.ts db singleton", () => {
@@ -92,6 +98,29 @@ describe("initDatabase with settings that make no connection", () => {
 				expect(text).not.toContain(value);
 				expect(text).not.toContain(encodeURIComponent(value.replace(/[\uD800-\uDFFF]/g, "")));
 			}
+		},
+	);
+
+	// #51, round 2: every kind of host no connection can be opened to, whether
+	// `new URL` or only neon() rejects it.
+	it.each(HOSTS_WITHOUT_CONNECTION)(
+		"getDb throws the fixed InvariantError, holding no credential, for a host with $kind",
+		async ({ host }) => {
+			const { initDatabase, getDb, InvariantError: FreshInvariantError } = await freshSetup();
+
+			initDatabase({ host, username: TEST_USERNAME, password: TEST_PASSWORD });
+			let thrown: unknown;
+			try {
+				getDb();
+			} catch (error) {
+				thrown = error;
+			}
+
+			expect(thrown).toBeInstanceOf(FreshInvariantError);
+			const error = thrown as InvariantError;
+			expect(error.message).toBe(INVALID_DATABASE_SETTINGS);
+			expect(error.cause).toBeUndefined();
+			expect(holdsTestCredential(`${error.message}\n${error.stack ?? ""}`)).toBe(false);
 		},
 	);
 

@@ -12,7 +12,8 @@ paths:
 - `src/server.ts` calls `initDatabase()` on every request; it only records the settings and never throws
 - Everything else calls `getDb()`, which connects on first use and caches `db` per Worker isolate. It throws `InvariantError` if the entry never initialised it
 - Neon's pooler endpoint goes in `DATABASE_HOST` — no pool config in code
-- `connectionString()` (`src/db/connection-string.ts`) is the one builder of the URL, for `setup.ts`, `scripts/seed.ts` and the drizzle configs (they import it by relative path, so it imports nothing from `@/`). It percent-encodes the username and password and appends the host as it is. `connection-string.test.ts` fails if any of them writes a URL itself
+- `connectionString()` (`src/db/connection-string.ts`) is the one builder of the URL, for `setup.ts`, `scripts/seed.ts` and the drizzle configs (they import it by relative path, so it imports nothing from `@/`). It percent-encodes the username and password and appends the host as it is
+- `connectDatabase()` in the same module opens the Neon connection, for `getDb()` and `scripts/seed.ts`: it replaces `neon()`'s rejection of a string `new URL` accepts (`%zz` or `%20` in the host, an invalid IPv4 address) with the fixed error, since `neon()`'s message is the whole string. Never call `neon()` yourself. `connection-string.test.ts` fails if any of the five files writes a URL or calls `neon(` itself
 
 ## Invalid Settings
 

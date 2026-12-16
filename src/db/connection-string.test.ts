@@ -3,8 +3,14 @@ import { resolve } from "node:path";
 import { neon } from "@neondatabase/serverless";
 import { vi } from "vitest";
 import { InvariantError } from "@/core/errors";
-import { connectionString } from "./connection-string";
-import { SETTINGS_WITHOUT_VALUE } from "./database-settings.fixture";
+import { connectDatabase, connectionString } from "./connection-string";
+import {
+	HOSTS_WITHOUT_CONNECTION,
+	holdsTestCredential,
+	SETTINGS_WITHOUT_VALUE,
+	TEST_PASSWORD,
+	TEST_USERNAME,
+} from "./database-settings.fixture";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -18,14 +24,19 @@ const BUILDERS = [
 ];
 
 /**
- * Why `source` is not left to `connectionString`, or undefined. Any `://`
- * means it writes a URL itself, which is the only way to put a credential in one.
+ * Why `source` does not leave the connection to `connectionString` or
+ * `connectDatabase`, or undefined. Any `://` means it writes a URL itself, the
+ * only way to put a credential in one; a `neon(` of its own would pass the
+ * driver's message, which holds the whole string, on.
  */
 function ownConnectionString(source: string): string | undefined {
 	if (source.includes("://")) return "writes a URL of its own";
-	if (!/\bconnectionString\(/.test(source)) return "does not call connectionString";
+	if (/\bneon\(/.test(source)) return "opens neon() itself";
+	if (!/\b(connectionString|connectDatabase)\(/.test(source)) {
+		return "calls neither connectionString nor connectDatabase";
+	}
 	if (!/from "(?:\.{1,2}\/)+(?:src\/db\/)?connection-string"/.test(source)) {
-		return "does not import connectionString from src/db/connection-string";
+		return "does not import from src/db/connection-string";
 	}
 	return undefined;
 }
@@ -146,7 +157,18 @@ describe("connectionString", () => {
 	});
 
 	it("rejects a file that never calls connectionString", () => {
-		expect(ownConnectionString(`${IMPORT}neon(process.env.DATABASE_URL);\n`)).toBeDefined();
+		expect(ownConnectionString(`${IMPORT}drizzle(process.env.DATABASE_URL);\n`)).toBeDefined();
+	});
+
+	it("rejects a file that opens neon() on the built string itself", () => {
+		expect(
+			ownConnectionString(`${IMPORT}const db = drizzle(neon(connectionString(settings)));\n`),
+		).toBe("opens neon() itself");
+	});
+
+	it("accepts a file that connects through connectDatabase", () => {
+		const source = 'import { connectDatabase } from "../src/db/connection-string";\n';
+		expect(ownConnectionString(`${source}const db = connectDatabase(settings);\n`)).toBeUndefined();
 	});
 
 	it.each(["drizzle-dev", "drizzle-staging", "drizzle-production"])(
@@ -190,6 +212,39 @@ describe("connectionString", () => {
 			}
 		},
 	);
+});
+
+// #51, round 2: the Worker and the seed script open the connection through
+// this one function, so a string neon() rejects never reaches a log as its
+// message, which holds the whole string.
+describe("connectDatabase", () => {
+	it("opens a connection for credentials a URL would otherwise misread", () => {
+		expect(() =>
+			connectDatabase({ host: HOST, username: TEST_USERNAME, password: TEST_PASSWORD }),
+		).not.toThrow();
+	});
+
+	it.each(HOSTS_WITHOUT_CONNECTION)(
+		"throws the fixed InvariantError, holding no credential, for a host with $kind",
+		({ host }) => {
+			const thrown = thrownBy(() =>
+				connectDatabase({ host, username: TEST_USERNAME, password: TEST_PASSWORD }),
+			);
+
+			expect(thrown).toBeInstanceOf(InvariantError);
+			const error = thrown as InvariantError;
+			expect(error.message).toBe(INVALID_SETTINGS);
+			expect(error.cause).toBeUndefined();
+			expect(holdsTestCredential(`${error.message}\n${error.stack ?? ""}`)).toBe(false);
+		},
+	);
+
+	it.each(SETTINGS_WITHOUT_VALUE)("throws the fixed InvariantError for $label", ({ settings }) => {
+		const thrown = thrownBy(() => connectDatabase(settings));
+
+		expect(thrown).toBeInstanceOf(InvariantError);
+		expect((thrown as InvariantError).message).toBe(INVALID_SETTINGS);
+	});
 });
 
 // #51, round 2: a secret never set is `undefined` at runtime, not "".

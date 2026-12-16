@@ -1,15 +1,11 @@
-import { neon } from "@neondatabase/serverless";
-import { drizzle } from "drizzle-orm/neon-http";
 import { InvariantError } from "@/core/errors";
-import {
-	connectionString,
-	type DatabaseSettings,
-	INVALID_DATABASE_SETTINGS,
-} from "./connection-string";
+import { connectDatabase, type DatabaseSettings } from "./connection-string";
+
+type Database = ReturnType<typeof connectDatabase>;
 
 // Cached per Worker isolate (not per request), built on the first getDb() —
 // see workers-best-practices rule "Do not store request-scoped state in global scope".
-let db: ReturnType<typeof drizzle> | undefined;
+let db: Database | undefined;
 let settings: DatabaseSettings | undefined;
 
 /**
@@ -22,25 +18,14 @@ export function initDatabase(config: DatabaseSettings): void {
 }
 
 /**
- * The isolate's connection, built on first use. Throws an `InvariantError`
- * naming `initDatabase` when it was never called, and one with
- * `INVALID_DATABASE_SETTINGS` (no value, no cause) when the settings make no
- * connection.
+ * The isolate's connection, built on first use with `connectDatabase`. Throws
+ * an `InvariantError` naming `initDatabase` when it was never called, and one
+ * with `INVALID_DATABASE_SETTINGS` (no value, no cause) when the settings make
+ * no connection.
  */
-export function getDb(): ReturnType<typeof drizzle> {
+export function getDb(): Database {
 	if (db) return db;
 	if (!settings) throw new InvariantError("Database not initialized. Call initDatabase() first.");
-	db = connect(settings);
+	db = connectDatabase(settings);
 	return db;
-}
-
-function connect(config: DatabaseSettings): ReturnType<typeof drizzle> {
-	const url = connectionString(config);
-	try {
-		return drizzle(neon(url));
-	} catch {
-		// neon() rejects some strings `new URL` accepts (`%zz` in the host), and
-		// its message is the whole string: replaced, not kept as the cause.
-		throw new InvariantError(INVALID_DATABASE_SETTINGS);
-	}
 }

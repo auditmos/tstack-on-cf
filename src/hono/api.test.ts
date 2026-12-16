@@ -167,6 +167,9 @@ describe("apiHono global error handler", () => {
 		apiHono.get("/test/upstream-down", () => {
 			throw new HTTPException(503, { message: "upstream down" });
 		});
+		apiHono.get("/test/odd-message", () => {
+			throw Object.assign(new Error("orig"), { message: ["email must be an email"] });
+		});
 		apiHono.get("/test/app-error/:status", (c) => {
 			throw new AppError("deliberate", "INTERNAL", Number(c.req.param("status")));
 		});
@@ -370,6 +373,24 @@ describe("apiHono global error handler", () => {
 
 		const error = parseRecord(logs).error as { message: string };
 		expect(error.message).toBe("connect as neon with [redacted] failed");
+	});
+
+	// An upstream's JSON merged into an Error can make `message` an array.
+	it("logs the original error, not the logger's own, when its message is not a string", async () => {
+		const { res, logs } = await requestLogged(
+			"/api/test/odd-message",
+			{ method: "GET" },
+			{ DATABASE_PASSWORD: "s3cr3t-pass-123" },
+		);
+
+		expect(res.status).toBe(500);
+		const record = parseRecord(logs);
+		expect(record.route).toBe("/api/test/odd-message");
+		expect(record.error).toEqual({
+			name: "Error",
+			message: "email must be an email",
+			stack: expect.any(String),
+		});
 	});
 
 	it("logs an HTTPException of status 500 or more under its class name", async () => {

@@ -41,26 +41,73 @@ function redact(text: string, secrets: string[]): string {
 	return out;
 }
 
-/** `String(value)`, or its tag when it cannot become a string (`Object.create(null)`), so logging never throws. */
+/**
+ * `String(value)`; else its tag, when it cannot become a string
+ * (`Object.create(null)`, a `toString` that throws); else `[unprintable]`
+ * (a revoked proxy), so logging never throws.
+ */
 function describeValue(value: unknown): string {
 	try {
 		return String(value);
 	} catch {
-		return Object.prototype.toString.call(value);
+		try {
+			return Object.prototype.toString.call(value);
+		} catch {
+			return "[unprintable]";
+		}
 	}
+}
+
+/**
+ * `value[key]`, or `undefined` when reading it throws (a getter, a proxy).
+ * JavaScript does not enforce an `Error`'s field types, so nothing read here is
+ * trusted to be what `Error` declares.
+ */
+function readField(value: object, key: string): unknown {
+	try {
+		return Reflect.get(value, key);
+	} catch {
+		return undefined;
+	}
+}
+
+function isError(value: unknown): value is Error {
+	try {
+		return value instanceof Error;
+	} catch {
+		// A revoked proxy throws when asked for its prototype.
+		return false;
+	}
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+	return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/**
+ * The error's own `name`; its class's name where `name` says nothing: not a
+ * non-empty string, or the inherited "Error" that a subclass such as Hono's
+ * `HTTPException` leaves; "Error" when the class has no usable name either.
+ */
+function errorName(error: Error): string {
+	const own = nonEmptyString(readField(error, "name"));
+	if (own !== undefined && own !== "Error") return own;
+	const errorClass = readField(error, "constructor");
+	const className =
+		typeof errorClass === "function" ? nonEmptyString(readField(errorClass, "name")) : undefined;
+	return className ?? "Error";
 }
 
 /** Redacted before `JSON.stringify`: a secret with a `"` or `\` would no longer match once escaped. */
 function describeError(error: unknown, secrets: string[]): ErrorRecord {
-	if (!(error instanceof Error)) {
+	if (!isError(error)) {
 		return { name: "NonError", message: redact(describeValue(error), secrets) };
 	}
+	const stack = nonEmptyString(readField(error, "stack"));
 	return {
-		// A subclass that leaves `name` at the inherited "Error" (Hono's
-		// `HTTPException` does) is named by its class instead.
-		name: error.name === "Error" ? error.constructor.name || error.name : error.name,
-		message: redact(error.message, secrets),
-		...(error.stack ? { stack: redact(error.stack, secrets) } : {}),
+		name: redact(errorName(error), secrets),
+		message: redact(describeValue(readField(error, "message")), secrets),
+		...(stack ? { stack: redact(stack, secrets) } : {}),
 	};
 }
 

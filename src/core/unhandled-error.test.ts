@@ -58,20 +58,6 @@ describe("logUnhandledError record", () => {
 		});
 	});
 
-	it.each([
-		{ label: "a number", value: 42, message: "42" },
-		{ label: "undefined", value: undefined, message: "undefined" },
-		{ label: "null", value: null, message: "null" },
-		{ label: "a plain object", value: { a: 1 }, message: "[object Object]" },
-		{
-			label: "an object without a prototype",
-			value: Object.create(null),
-			message: "[object Object]",
-		},
-	])("logs $label as a NonError of its String() form", ({ value, message }) => {
-		expect(loggedError(value, {})).toEqual({ name: "NonError", message });
-	});
-
 	it("logs an Error's stack", () => {
 		const error = loggedError(new Error("m"), {});
 
@@ -86,6 +72,192 @@ describe("logUnhandledError record", () => {
 		error.stack = stack;
 
 		expect(loggedError(error, {})).toEqual({ name: "Error", message: "m" });
+	});
+});
+
+const SECRET = "s3cr3t-pass-123";
+const SECRET_ENV = { DATABASE_PASSWORD: SECRET };
+
+function cyclic(): object {
+	const value: Record<string, unknown> = {};
+	value.self = value;
+	return value;
+}
+
+function revokedProxy(): object {
+	const { proxy, revoke } = Proxy.revocable({}, {});
+	revoke();
+	return proxy;
+}
+
+interface Form {
+	label: string;
+	make: () => unknown;
+	/** The form as a message: `String(value)`, else its tag, else `[unprintable]`; secrets redacted. */
+	text: string;
+}
+
+/** Every kind of value JavaScript lets a thrown value, or an `Error`'s field, hold. */
+const FORMS: Form[] = [
+	{ label: "undefined", make: () => undefined, text: "undefined" },
+	{ label: "null", make: () => null, text: "null" },
+	{ label: "a number", make: () => 42, text: "42" },
+	{ label: "a bigint", make: () => 10n, text: "10" },
+	{ label: "a symbol", make: () => Symbol("s"), text: "Symbol(s)" },
+	{ label: "an array", make: () => ["email must be an email"], text: "email must be an email" },
+	{ label: "a plain object", make: () => ({ a: 1 }), text: "[object Object]" },
+	{
+		label: "an object without a prototype",
+		make: () => Object.create(null),
+		text: "[object Object]",
+	},
+	{ label: "an object containing itself", make: cyclic, text: "[object Object]" },
+	{ label: "an array holding a secret", make: () => [`x ${SECRET}`], text: "x [redacted]" },
+	{ label: "an empty string", make: () => "", text: "" },
+	{
+		label: "an object whose toString throws",
+		make: () => ({
+			toString: () => {
+				throw new TypeError("no string");
+			},
+		}),
+		text: "[object Object]",
+	},
+	{ label: "a revoked proxy", make: revokedProxy, text: "[unprintable]" },
+];
+
+/** A field whose read throws: a getter, or a proxy in front of the error. */
+const THROWING_GETTER = {
+	get: () => {
+		throw new TypeError("unreadable");
+	},
+};
+
+function withField(error: Error, field: string, value: unknown): Error {
+	return Object.defineProperty(error, field, { value, configurable: true });
+}
+
+function withThrowingField(error: Error, field: string): Error {
+	return Object.defineProperty(error, field, { ...THROWING_GETTER, configurable: true });
+}
+
+/** Logged with a secret in the env; one call, one string (checked by `logged`), and the secret nowhere in it. */
+function loggedSafely(error: unknown): Record<string, unknown> {
+	const { raw, record } = logged(error, SECRET_ENV);
+	expect(raw).not.toContain(SECRET);
+	return record.error as Record<string, unknown>;
+}
+
+// One record of the error it was given, whose name, message and stack (when
+// present) are strings, and never a throw: whatever the thrown value, or an
+// Error's fields, hold. JavaScript does not enforce an Error's field types.
+describe("logUnhandledError with any value in any position", () => {
+	const origStack = expect.stringContaining("Error: orig");
+
+	/**
+	 * `name` and `message` exactly, and `stack` absent or a string. V8 formats a
+	 * stack's first line when it is first read, from `name` and `message` as they
+	 * are then, and that read throws for some of them, so its text is V8's.
+	 */
+	function expectNameAndMessage(error: unknown, name: string, message: string): void {
+		const { stack, ...rest } = loggedSafely(error);
+		expect(rest).toEqual({ name, message });
+		expect(stack === undefined || typeof stack === "string").toBe(true);
+	}
+
+	/** An "orig" Error whose stack was read, so it is fixed, before `field` is set to `value`. */
+	function readThenSet(field: string, value: unknown): Error {
+		const error = new Error("orig");
+		expect(error.stack).toEqual(origStack);
+		return withField(error, field, value);
+	}
+
+	it.each(FORMS)("logs $label thrown as a NonError of its text", ({ make, text }) => {
+		expect(loggedSafely(make())).toEqual({ name: "NonError", message: text });
+	});
+
+	it.each(FORMS)("logs an Error whose message is $label with that text", ({ make, text }) => {
+		expectNameAndMessage(withField(new Error("orig"), "message", make()), "Error", text);
+	});
+
+	it.each(FORMS)("keeps a read stack when the message is $label", ({ make, text }) => {
+		const error = readThenSet("message", make());
+
+		expect(loggedSafely(error)).toEqual({ name: "Error", message: text, stack: origStack });
+	});
+
+	it.each(FORMS)("leaves out a stack that is $label", ({ make }) => {
+		const error = withField(new Error("orig"), "stack", make());
+
+		expect(loggedSafely(error)).toEqual({ name: "Error", message: "orig" });
+	});
+
+	it.each(FORMS)("names an Error whose name is $label by its class", ({ make }) => {
+		expectNameAndMessage(withField(new Error("orig"), "name", make()), "Error", "orig");
+	});
+
+	it.each(FORMS)("keeps a read stack when the name is $label", ({ make }) => {
+		const error = readThenSet("name", make());
+
+		expect(loggedSafely(error)).toEqual({ name: "Error", message: "orig", stack: origStack });
+	});
+
+	it.each(FORMS)("names a subclass whose name is $label by its class", ({ make }) => {
+		const error = withField(new UnnamedError("orig"), "name", make());
+
+		expect(loggedSafely(error).name).toBe("UnnamedError");
+	});
+
+	it.each(FORMS)("names an Error whose constructor is $label Error", ({ make }) => {
+		const error = withField(new Error("orig"), "constructor", make());
+
+		expect(loggedSafely(error)).toEqual({ name: "Error", message: "orig", stack: origStack });
+	});
+
+	it("logs a message whose read throws as undefined", () => {
+		expectNameAndMessage(withThrowingField(new Error("orig"), "message"), "Error", "undefined");
+	});
+
+	it("leaves out a stack whose read throws", () => {
+		const error = withThrowingField(new Error("orig"), "stack");
+
+		expect(loggedSafely(error)).toEqual({ name: "Error", message: "orig" });
+	});
+
+	it.each(["name", "constructor"])("names an Error whose %s read throws Error", (field) => {
+		expectNameAndMessage(withThrowingField(new Error("orig"), field), "Error", "orig");
+	});
+
+	it("names an Error whose constructor's name read throws Error", () => {
+		const errorClass = Object.defineProperty(() => {}, "name", {
+			...THROWING_GETTER,
+			configurable: true,
+		});
+		const error = withField(new Error("orig"), "constructor", errorClass);
+
+		expect(loggedSafely(error).name).toBe("Error");
+	});
+
+	it.each(FORMS)("names an Error whose constructor's name is $label Error", ({ make }) => {
+		const errorClass = Object.defineProperty(() => {}, "name", {
+			value: make(),
+			configurable: true,
+		});
+		const error = withField(new Error("orig"), "constructor", errorClass);
+
+		expect(loggedSafely(error).name).toBe("Error");
+	});
+
+	it("logs a proxy in front of an Error whose every read throws", () => {
+		const error = new Proxy(new Error("orig"), THROWING_GETTER);
+
+		expect(loggedSafely(error)).toEqual({ name: "Error", message: "undefined" });
+	});
+
+	it("redacts a secret in an Error's own name", () => {
+		const error = withField(new Error("orig"), "name", `x ${SECRET}`);
+
+		expect(loggedSafely(error).name).toBe("x [redacted]");
 	});
 });
 

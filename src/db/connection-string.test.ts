@@ -4,6 +4,7 @@ import { neon } from "@neondatabase/serverless";
 import { vi } from "vitest";
 import { InvariantError } from "@/core/errors";
 import { connectionString } from "./connection-string";
+import { SETTINGS_WITHOUT_VALUE } from "./database-settings.fixture";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 
@@ -189,4 +190,15 @@ describe("connectionString", () => {
 			}
 		},
 	);
+});
+
+// #51, round 2: a secret never set is `undefined` at runtime, not "".
+describe("connectionString with a setting that has no value", () => {
+	it.each(SETTINGS_WITHOUT_VALUE)("throws the fixed InvariantError for $label", ({ settings }) => {
+		const thrown = thrownBy(() => connectionString(settings));
+
+		expect(thrown).toBeInstanceOf(InvariantError);
+		expect((thrown as InvariantError).message).toBe(INVALID_SETTINGS);
+		expect((thrown as InvariantError).cause).toBeUndefined();
+	});
 });

@@ -2,12 +2,15 @@
 // which run outside the Vite alias: nothing here may import from `@/`.
 import { InvariantError } from "../core/errors";
 
-/** The database settings as stored: raw values, never percent-encoded. */
+/**
+ * The database settings as stored: raw values, never percent-encoded. A secret
+ * that was never set is `undefined` at runtime, whatever `Env` says.
+ */
 export interface DatabaseSettings {
 	/** Host, database name and query: `ep-xxx.neon.tech/neondb?sslmode=require`. */
-	host: string;
-	username: string;
-	password: string;
+	host: string | undefined;
+	username: string | undefined;
+	password: string | undefined;
 }
 
 /**
@@ -22,8 +25,9 @@ export const INVALID_DATABASE_SETTINGS =
  * The Postgres URL for these settings. The username and password are
  * percent-encoded, so every character in them means itself; the host goes in
  * as it is. Throws an {@link InvariantError} with
- * {@link INVALID_DATABASE_SETTINGS}, and no cause, when a setting is empty,
- * a credential cannot be encoded (a lone surrogate) or the result is not a URL.
+ * {@link INVALID_DATABASE_SETTINGS}, and no cause, when a setting has no value
+ * (empty or unset), a credential cannot be encoded (a lone surrogate) or the
+ * result is not a URL.
  */
 export function connectionString(
 	settings: DatabaseSettings,
@@ -35,7 +39,7 @@ export function connectionString(
 }
 
 function build({ host, username, password }: DatabaseSettings, scheme: string): string | undefined {
-	if (host === "" || username === "" || password === "") return undefined;
+	if (!host || !username || !password) return undefined;
 	let url: string;
 	try {
 		url = `${scheme}://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${host}`;

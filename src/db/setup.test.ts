@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { vi } from "vitest";
 import { AppError, InvariantError } from "@/core/errors";
 import { INVALID_DATABASE_SETTINGS } from "./connection-string";
+import { SETTINGS_WITHOUT_VALUE } from "./database-settings.fixture";
 import { getDb } from "./setup";
 
 describe("src/db/setup.ts db singleton", () => {
@@ -91,6 +92,25 @@ describe("initDatabase with settings that make no connection", () => {
 				expect(text).not.toContain(value);
 				expect(text).not.toContain(encodeURIComponent(value.replace(/[\uD800-\uDFFF]/g, "")));
 			}
+		},
+	);
+
+	// #51, round 2: a secret never set is `undefined` at runtime, not "".
+	it.each(SETTINGS_WITHOUT_VALUE)(
+		"does not throw for $label; getDb throws the fixed InvariantError",
+		async ({ settings }) => {
+			const { initDatabase, getDb, InvariantError: FreshInvariantError } = await freshSetup();
+
+			expect(() => initDatabase(settings)).not.toThrow();
+			let thrown: unknown;
+			try {
+				getDb();
+			} catch (error) {
+				thrown = error;
+			}
+
+			expect(thrown).toBeInstanceOf(FreshInvariantError);
+			expect((thrown as InvariantError).message).toBe(INVALID_DATABASE_SETTINGS);
 		},
 	);
 });

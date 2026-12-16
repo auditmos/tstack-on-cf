@@ -278,7 +278,7 @@ Never commit `DATABASE_*` values to `wrangler.jsonc` — they belong in secrets,
 
 > **Before deploying this change** (#51): check every environment for a username or password stored percent-encoded as a workaround, such as `p%2Fw` stored for a password whose middle character is a slash. It is now read as the literal characters `%2F` and no longer authenticates. Look for a `%` followed by two hex digits in your `.dev.vars`, `.staging.vars` and `.production.vars` and wherever you keep the values you passed to `wrangler secret put` (Cloudflare will not show a secret back), and store the raw value instead.
 
-Invalid settings (an empty value, or ones that make no valid connection string) fail at the first database use with an error that names the three variables and holds no value: `/api/health/live` still answers 200, `/api/health/ready` answers 503 `disconnected`, and a route that queries answers the generic 500. Logs redact each secret of 8+ characters both raw and percent-encoded.
+Invalid settings (an empty or unset value, or ones that make no valid connection string) fail at the first database use with an error that names the three variables and holds no value: `/api/health/live` still answers 200, `/api/health/ready` answers 503 `disconnected`, and a route that queries answers the generic 500. Logs redact each secret of 8+ characters both raw and percent-encoded.
 
 ## Database (Neon + Drizzle)
 

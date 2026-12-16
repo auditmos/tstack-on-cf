@@ -1,5 +1,7 @@
 import { createExecutionContext, env, SELF, waitOnExecutionContext } from "cloudflare:test";
 import { vi } from "vitest";
+import { type DatabaseSettings, INVALID_DATABASE_SETTINGS } from "@/db/connection-string";
+import { SETTINGS_WITHOUT_VALUE } from "@/db/database-settings.fixture";
 
 // Runs inside workerd, through the deployed entry point — so this fails when
 // the dispatch in src/server.ts is wrong, not when a unit test's idea of it is.
@@ -60,11 +62,13 @@ const INVALID_SETTINGS = [
 		username: "neondb_owner",
 		password: "p/w#1",
 	},
+	// #51, round 2: a secret never set is `undefined` here, whatever `Env` says.
+	...SETTINGS_WITHOUT_VALUE.map(({ label, settings }) => ({ label, ...settings })),
 ];
 
 /** Every way a credential could appear in a log line: raw, percent-encoded, or JSON-escaped. */
-function leaked(text: string, value: string): boolean {
-	if (value === "") return false;
+function leaked(text: string, value: string | undefined): boolean {
+	if (!value) return false;
 	const forms = [value, JSON.stringify(value).slice(1, -1)];
 	try {
 		forms.push(encodeURIComponent(value));
@@ -80,7 +84,7 @@ function leaked(text: string, value: string): boolean {
  */
 async function requestWith(
 	path: string,
-	settings: { host: string; username: string; password: string },
+	settings: DatabaseSettings,
 ): Promise<{ res: Response; lines: string[] }> {
 	vi.resetModules();
 	const { default: worker } = await import("@/server");
@@ -96,7 +100,7 @@ async function requestWith(
 				DATABASE_HOST: settings.host,
 				DATABASE_USERNAME: settings.username,
 				DATABASE_PASSWORD: settings.password,
-			},
+			} as Env,
 			ctx,
 		);
 		await waitOnExecutionContext(ctx);
@@ -130,7 +134,7 @@ describe("Worker entry with database settings that make no connection", () => {
 			expect(records).toHaveLength(1);
 			expect(JSON.parse(records[0] ?? "")).toMatchObject({
 				message: "unhandled_error",
-				error: { name: "InvariantError" },
+				error: { name: "InvariantError", message: INVALID_DATABASE_SETTINGS },
 			});
 			for (const line of lines) {
 				expect(leaked(line, settings.password)).toBe(false);
@@ -147,7 +151,10 @@ describe("Worker entry with database settings that make no connection", () => {
 			expect(res.status).toBe(503);
 			expect(await res.json()).toMatchObject({ database: "disconnected" });
 			expect(lines).toHaveLength(1);
-			expect(JSON.parse(lines[0] ?? "")).toMatchObject({ message: "db health check failed" });
+			expect(JSON.parse(lines[0] ?? "")).toEqual({
+				message: "db health check failed",
+				error: INVALID_DATABASE_SETTINGS,
+			});
 			expect(leaked(lines[0] ?? "", settings.password)).toBe(false);
 			expect(leaked(lines[0] ?? "", settings.username)).toBe(false);
 		},

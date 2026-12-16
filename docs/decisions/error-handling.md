@@ -72,7 +72,8 @@ this repository:
 - Invalid database settings fail at the first database use, not before (#51).
   `initDatabase` only records the settings, so `src/server.ts` has no error
   handling of its own; `getDb` builds the connection with `connectionString`
-  (`src/db/connection-string.ts`). When a setting is empty, a credential
+  (`src/db/connection-string.ts`). When a setting has no value (empty, or a
+  secret never set, which is `undefined` whatever `Env` says), a credential
   cannot be encoded (a lone surrogate), the string is not a valid URL or
   `neon()` rejects it, `getDb` throws an `InvariantError` with one fixed
   message that names `DATABASE_HOST`, `DATABASE_USERNAME` and

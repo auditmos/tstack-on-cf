@@ -1,0 +1,116 @@
+import { neon } from "@neondatabase/serverless";
+import { InvariantError } from "@/core/errors";
+import { connectionString } from "./connection-string";
+
+const HOST = "db.test.invalid/testdb?sslmode=require";
+const USERNAME = "neondb_owner";
+const PASSWORD = "npg_Secret123";
+
+const INVALID_SETTINGS =
+	"Invalid database settings: DATABASE_HOST, DATABASE_USERNAME and DATABASE_PASSWORD do not make a valid connection string.";
+
+/** A stored credential in each form a URL would otherwise give a meaning of its own. */
+const VALUES = [
+	{ form: "plain", value: "npg_Secret123" },
+	{ form: "slash, hash", value: "p/w#s3cr3t-123" },
+	{ form: "question mark", value: "p?w-secret123" },
+	{ form: "percent", value: "p%w-secret123" },
+	{ form: "percent sequence", value: "p%41w-secret123" },
+	{ form: "backslash", value: "p\\w-secret123" },
+	{ form: "at, colon", value: "p@w:secret123" },
+	{ form: "space", value: "p w secret123" },
+	{ form: "tab", value: "p\tw-secret123" },
+	{ form: "non-ASCII", value: "pł-secret123" },
+];
+
+const POSITIONS = ["username", "password"] as const;
+
+const CASES = VALUES.flatMap(({ form, value }) =>
+	POSITIONS.map((position) => ({
+		form,
+		position,
+		value,
+		settings: { host: HOST, username: USERNAME, password: PASSWORD, [position]: value },
+	})),
+);
+
+function thrownBy(fn: () => unknown): unknown {
+	try {
+		fn();
+	} catch (error) {
+		return error;
+	}
+	return undefined;
+}
+
+describe("connectionString", () => {
+	it.each(CASES)("gives a $form value back as the $position", ({ position, value, settings }) => {
+		const url = new URL(connectionString(settings));
+
+		expect(decodeURIComponent(url[position])).toBe(value);
+		expect(url.protocol).toBe("postgres:");
+		expect(url.host).toBe("db.test.invalid");
+		expect(url.pathname).toBe("/testdb");
+		expect(url.search).toBe("?sslmode=require");
+	});
+
+	it.each(CASES)("builds a string neon() accepts with a $form $position", ({ settings }) => {
+		expect(() => neon(connectionString(settings))).not.toThrow();
+	});
+
+	it("builds the same string as before for credentials without special characters", () => {
+		const settings = { host: HOST, username: USERNAME, password: PASSWORD };
+
+		expect(connectionString(settings)).toBe(
+			"postgres://neondb_owner:npg_Secret123@db.test.invalid/testdb?sslmode=require",
+		);
+		expect(connectionString(settings, "postgresql")).toBe(
+			"postgresql://neondb_owner:npg_Secret123@db.test.invalid/testdb?sslmode=require",
+		);
+	});
+
+	it("appends the host as it is", () => {
+		const host = "ep-x.eu-central-1.aws.neon.tech/neondb?sslmode=require&channel_binding=require";
+
+		expect(connectionString({ host, username: USERNAME, password: PASSWORD })).toBe(
+			`postgres://neondb_owner:npg_Secret123@${host}`,
+		);
+	});
+
+	const INVALID = [
+		{ label: "an empty host", host: "", username: USERNAME, password: "p/w#s3cr3t-123" },
+		{ label: "a host with a space", host: "bad host/db", username: USERNAME, password: PASSWORD },
+		{ label: "an empty username", host: HOST, username: "", password: "p/w#s3cr3t-123" },
+		{ label: "an empty password", host: HOST, username: USERNAME, password: "" },
+		{
+			label: "a lone surrogate in the password",
+			host: HOST,
+			username: USERNAME,
+			password: "\uD800-secret123",
+		},
+		{
+			label: "a lone surrogate in the username",
+			host: HOST,
+			username: "\uDC00-user123",
+			password: PASSWORD,
+		},
+	];
+
+	it.each(INVALID)(
+		"throws an InvariantError with a fixed message and no value for $label",
+		({ host, username, password }) => {
+			const thrown = thrownBy(() => connectionString({ host, username, password }));
+
+			expect(thrown).toBeInstanceOf(InvariantError);
+			const error = thrown as InvariantError;
+			expect(error.message).toBe(INVALID_SETTINGS);
+			expect(error.cause).toBeUndefined();
+			expect(Object.hasOwn(error, "cause")).toBe(false);
+			const text = `${error.message}\n${error.stack ?? ""}`;
+			for (const value of [username, password].filter((v) => v !== "")) {
+				expect(text).not.toContain(value);
+				expect(text).not.toContain(value.slice(1));
+			}
+		},
+	);
+});

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { redactSecrets } from "@/core/unhandled-error";
+import { redactedErrorMessage } from "@/core/unhandled-error";
 import { getDb } from "@/db/setup";
 import type { DatabaseStatus } from "./schema";
 
@@ -14,7 +14,7 @@ export async function checkDatabase(env: Env): Promise<DatabaseStatus> {
 		console.error(
 			JSON.stringify({
 				message: "db health check failed",
-				error: redactSecrets(err instanceof Error ? err.message : String(err), env),
+				error: redactedErrorMessage(err, env),
 			}),
 		);
 		return "disconnected";

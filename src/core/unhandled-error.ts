@@ -58,14 +58,6 @@ function redact(text: string, secrets: string[]): string {
 }
 
 /**
- * `text` with `env`'s secrets redacted as {@link logUnhandledError} redacts
- * them, for another log line that may carry a driver's message (the readiness check).
- */
-export function redactSecrets(text: string, env: unknown): string {
-	return redact(text, secretValues(env));
-}
-
-/**
  * `String(value)`; else its tag, when it cannot become a string
  * (`Object.create(null)`, a `toString` that throws); else `[unprintable]`
  * (a revoked proxy), so logging never throws.
@@ -133,6 +125,15 @@ function describeError(error: unknown, secrets: string[]): ErrorRecord {
 		message: redact(describeValue(readField(error, "message")), secrets),
 		...(stack ? { stack: redact(stack, secrets) } : {}),
 	};
+}
+
+/**
+ * The message {@link logUnhandledError} would record for `error`, redacted the
+ * same way, for another log line that may carry a driver's message (the
+ * readiness check). Never throws, whatever `error` or its `message` holds.
+ */
+export function redactedErrorMessage(error: unknown, env: unknown): string {
+	return describeError(error, secretValues(env)).message;
 }
 
 /**

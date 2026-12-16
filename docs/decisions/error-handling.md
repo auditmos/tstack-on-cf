@@ -65,8 +65,10 @@ this repository:
     `SECRET_NAMES`, which `src/secrets-contract.test.ts` keeps equal to
     `secrets.required` in every block of `wrangler.jsonc`. Nothing else is
     redacted: the URL, headers and body are never in the record.
-    `redactSecrets` applies the same redaction to the readiness log line
-    (`db health check failed`, `src/db/health/queries.ts`).
+    `redactedErrorMessage` gives the readiness log line
+    (`db health check failed`, `src/db/health/queries.ts`) the record's
+    `error.message`, found and redacted the same way, so the check never
+    throws on an error whose `message` is not a string.
 - Invalid database settings fail at the first database use, not before (#51).
   `initDatabase` only records the settings, so `src/server.ts` has no error
   handling of its own; `getDb` builds the connection with `connectionString`

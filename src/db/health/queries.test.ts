@@ -34,6 +34,69 @@ async function loggedLine(error: unknown, env: Env = ENV): Promise<Record<string
 	}
 }
 
+// #51, round 2: whatever the driver rejects with, the check answers
+// "disconnected" with one line, its text found as logUnhandledError finds it.
+describe("checkDatabase with any value in any position", () => {
+	const revoked = (): unknown => {
+		const { proxy, revoke } = Proxy.revocable({}, {});
+		revoke();
+		return proxy;
+	};
+	const FORMS = [
+		{ label: "undefined", make: (): unknown => undefined, text: "undefined" },
+		{ label: "null", make: (): unknown => null, text: "null" },
+		{ label: "a number", make: (): unknown => 42, text: "42" },
+		{ label: "a symbol", make: (): unknown => Symbol("s"), text: "Symbol(s)" },
+		{ label: "a plain object", make: (): unknown => ({ code: 1 }), text: "[object Object]" },
+		{
+			label: "an object without a prototype",
+			make: (): unknown => Object.create(null),
+			text: "[object Object]",
+		},
+		{
+			label: "an object whose toString throws",
+			make: (): unknown => ({
+				toString: () => {
+					throw new TypeError("no string");
+				},
+			}),
+			text: "[object Object]",
+		},
+		{ label: "a revoked proxy", make: revoked, text: "[unprintable]" },
+		{
+			label: "an array holding the password",
+			make: (): unknown => ["auth npg_Secret123"],
+			text: "auth [redacted]",
+		},
+	];
+
+	it.each(FORMS)("logs $label thrown as its text", async ({ make, text }) => {
+		const line = await loggedLine(make());
+
+		expect(line).toEqual({ message: "db health check failed", error: text });
+	});
+
+	it.each(FORMS)("logs an Error whose message is $label as that text", async ({ make, text }) => {
+		const line = await loggedLine(Object.assign(new Error("orig"), { message: make() }));
+
+		expect(line).toEqual({ message: "db health check failed", error: text });
+	});
+
+	it("logs an Error whose message read throws as undefined", async () => {
+		const error = new Error("orig");
+		Object.defineProperty(error, "message", {
+			get: () => {
+				throw new TypeError("unreadable");
+			},
+		});
+
+		expect(await loggedLine(error)).toEqual({
+			message: "db health check failed",
+			error: "undefined",
+		});
+	});
+});
+
 describe("checkDatabase", () => {
 	it("logs structured error JSON when the db call throws", async () => {
 		const line = await loggedLine(new Error("connect ENETUNREACH"));

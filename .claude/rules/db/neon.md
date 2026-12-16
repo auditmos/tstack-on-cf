@@ -18,7 +18,7 @@ paths:
 
 An empty setting, a credential that cannot be encoded (a lone surrogate), a string that is not a valid URL, or one `neon()` rejects fails at the **first `getDb()`**, not in `initDatabase()`: an `InvariantError` with a fixed message naming the three variables and holding no value, with no `cause`. So `/api/health/live` still answers 200, `/api/health/ready` answers 503 `disconnected`, and a route that queries answers the generic 500 with one `unhandled_error` record.
 
-Redaction (`logUnhandledError`, and `redactSecrets` in the readiness log) replaces each secret of 8+ characters both as stored and in its `encodeURIComponent` form; shorter secrets in neither. See `docs/decisions/error-handling.md`.
+Redaction (`logUnhandledError`, and `redactedErrorMessage` in the readiness log) replaces each secret of 8+ characters both as stored and in its `encodeURIComponent` form; shorter secrets in neither. See `docs/decisions/error-handling.md`.
 
 ## No Transactions
 

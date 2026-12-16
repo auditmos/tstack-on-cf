@@ -1,4 +1,14 @@
-const ERROR_CODES = ["VALIDATION", "NOT_FOUND", "CONFLICT", "UNAUTHORIZED", "INTERNAL"] as const;
+/** The core codes of the cross-template error contract (#44): clients branch on these. */
+const ERROR_CODES = [
+	"VALIDATION",
+	"BAD_REQUEST",
+	"UNAUTHORIZED",
+	"FORBIDDEN",
+	"NOT_FOUND",
+	"CONFLICT",
+	"RATE_LIMITED",
+	"INTERNAL",
+] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

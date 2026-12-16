@@ -1,4 +1,32 @@
-import { ApiError, AppError, isUniqueViolation, toApiError, unwrap } from "./errors";
+import { expectTypeOf } from "vitest";
+import {
+	ApiError,
+	AppError,
+	type ErrorCode,
+	isUniqueViolation,
+	toApiError,
+	unwrap,
+} from "./errors";
+
+/** The eight core codes of the cross-template error contract (#44). */
+const CORE_CODES = [
+	"VALIDATION",
+	"BAD_REQUEST",
+	"UNAUTHORIZED",
+	"FORBIDDEN",
+	"NOT_FOUND",
+	"CONFLICT",
+	"RATE_LIMITED",
+	"INTERNAL",
+] as const;
+
+describe("ErrorCode", () => {
+	// Checked by `pnpm types`; with the runtime table in `toApiError` below it
+	// pins ERROR_CODES to exactly these eight.
+	it("is exactly the contract's eight core codes", () => {
+		expectTypeOf<ErrorCode>().toEqualTypeOf<(typeof CORE_CODES)[number]>();
+	});
+});
 
 describe("AppError", () => {
 	it("carries code, status, and optional field", () => {
@@ -95,6 +123,21 @@ describe("toApiError", () => {
 
 		expect(err.message).toBe("Failed to fetch clients");
 		expect(err.status).toBe(500);
+	});
+
+	it("keeps the RATE_LIMITED code of a 429", async () => {
+		const res = Response.json({ error: "slow down", code: "RATE_LIMITED" }, { status: 429 });
+
+		const err = await toApiError(res, "Failed");
+
+		expect(err.status).toBe(429);
+		expect(err.code).toBe("RATE_LIMITED");
+	});
+
+	it.each(CORE_CODES)("keeps the core code %s", async (code) => {
+		const err = await toApiError(Response.json({ error: "e", code }, { status: 400 }), "Failed");
+
+		expect(err.code).toBe(code);
 	});
 
 	it("drops a code the API never sends, and fields of the wrong type", async () => {

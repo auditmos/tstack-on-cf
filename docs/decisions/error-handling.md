@@ -102,6 +102,27 @@ this repository:
     chain rethrows only a truthy error, so these come back as the result's
     `error` instead, and the boundary reads them there. A thrown `undefined`
     cannot be told from a function that returns nothing, so it stays a success.
+  - A failure the result delivers after the handler returned is handled like
+    a throw (#52). The boundary walks the handler's value (arrays, plain
+    objects, prototype `Object.prototype` or `null`, `Map` values and `Set`
+    members, to any depth and through cycles, and what a wrapped value
+    resolves or yields) and wraps each thenable, async iterable and
+    `ReadableStream`. A rejection (`undefined` included), an iterator's throw
+    or a stream's error then goes through the handling above, under the
+    `requestId`, `method` and `route` read while the boundary ran: the
+    request may be over by the time the source fails. A source reached twice
+    gets one wrapper and logs once; a rejected promise nothing awaits still
+    logs. An async iterable's own properties are walked too. Containers on
+    the way are copied, never changed, and a result with nothing to wrap is
+    returned as the same object. Values, items and chunks arrive as before,
+    in order; cancelling a wrapped stream cancels its source, and ending a
+    wrapped iterator early calls its source's `return`. The walk is
+    `guardDeferred` in `src/core/middleware/guard-deferred.ts`.
+  - The walk leaves alone a value inside anything else: a class instance, a
+    `Map` key, a `RawStream`, the body of a returned `Response`. Out of its
+    reach too: an `Error` returned as a value (the handler chose to return
+    it), a promise a route loader makes itself, outside a server function,
+    and the arguments a client sends.
   - `requestId` is the request's `cf-ray`, else a UUID, like the API's
     generator; a browser calling a server function sends no `X-Request-Id`, so
     none is read. It is drawn once per request, in a `WeakMap` keyed by Start's
@@ -215,6 +236,13 @@ reported anything. `src/error-classes.test.ts` was the only real enforcement of
   function's boundary does not replace the inner one's. Rejected. An `AppError`
   kept in a module constant would carry the first request's id forever. One id
   per request, read by every boundary, needs no such exception.
+- **Forbid promises, async iterables and streams in a server function's
+  result**, by a lint rule (#52). Rejected by the owner: deferred data and
+  streaming stay usable, guarded.
+- **Wrap a deferred source in place**, in the containers the handler returned
+  (#52). Rejected. An object a handler returns from a cache would be changed
+  for every later request, its sources wrapped again under the first
+  request's id; a frozen one would throw.
 - **Start's `.validator(Schema)`.** Rejected. A failed Zod schema throws a plain
   `Error` whose message is the JSON of every issue, which the boundary has to
   treat as unexpected: a logged 500 for a user's typo.
@@ -246,6 +274,10 @@ a branch on every call.
 - **A server function's unexpected failure reads "Internal server error"**,
   where `listClients` used to say "Failed to fetch clients". The `requestId` on
   the error is what ties it to the log.
+- **A deferred source inside anything the walk does not follow reaches the
+  browser raw** when it fails: a promise held by a class instance, a `Map` key,
+  a `RawStream`. The walk follows what Start serializes as data; a server
+  function that needs a deferred value puts it in a plain container.
 - **The adapter depends on Start's plugin order**, which is Start's internal
   choice. The round-trip test fails if an upgrade (#43) changes it.
 - **A secret shorter than 8 characters reaches the log in clear** when a driver

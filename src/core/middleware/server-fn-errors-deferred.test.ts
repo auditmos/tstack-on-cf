@@ -120,12 +120,27 @@ const viaPromise = async (promise: unknown): Promise<Read> => ({
 	failure: await failureOf(promise),
 });
 
+async function viaIterable(iterable: unknown): Promise<Read> {
+	const before: unknown[] = [];
+	try {
+		for await (const item of iterable as AsyncIterable<unknown>) before.push(item);
+	} catch (failure) {
+		return { before, failure };
+	}
+	expect.fail("the iterable finished; expected it to throw");
+}
+
+/** What the source delivers before it fails, in each form that can deliver some. */
+const FIRST = { n: 1, label: "first" };
+
 /** A shape a server function's result can hold a failing source in. */
 interface Form {
-	/** The handler's value, holding one source that fails with `failure`. */
+	/** The handler's value, holding one source that delivers `FIRST` or nothing, then fails with `failure`. */
 	result: (failure: unknown) => unknown;
 	/** What the client reads from its copy of that value. */
 	read: (client: unknown) => Promise<Read>;
+	/** What the client reads before the failure. */
+	before: unknown[];
 }
 
 type Bag = Record<string, unknown>;
@@ -136,11 +151,12 @@ const FORMS: [string, Form][] = [
 		{
 			result: (failure) => ({ later: rejectSoon(failure) }),
 			read: (client) => viaPromise((client as Bag).later),
+			before: [],
 		},
 	],
 	[
 		"a promise as the whole result",
-		{ result: (failure) => rejectSoon(failure), read: (client) => viaPromise(client) },
+		{ result: (failure) => rejectSoon(failure), read: (client) => viaPromise(client), before: [] },
 	],
 	[
 		'a promise in a Set, in a Map, in an array, in an object: { a: [new Map([["k", new Set([later])]])] }',
@@ -151,6 +167,7 @@ const FORMS: [string, Form][] = [
 				const [later] = map?.get("k") ?? [];
 				return viaPromise(later);
 			},
+			before: [],
 		},
 	],
 	[
@@ -158,6 +175,7 @@ const FORMS: [string, Form][] = [
 		{
 			result: (failure) => Object.assign(Object.create(null), { later: rejectSoon(failure) }),
 			read: (client) => viaPromise((client as Bag).later),
+			before: [],
 		},
 	],
 	[
@@ -168,6 +186,21 @@ const FORMS: [string, Form][] = [
 				const outer = (await (client as Bag).outer) as Bag;
 				return viaPromise(outer.inner);
 			},
+			before: [],
+		},
+	],
+	[
+		"an async iterable that yields once, then throws: { items }",
+		{
+			result: (failure) => ({
+				items: (async function* () {
+					yield FIRST;
+					await new Promise((resolve) => setTimeout(resolve, 1));
+					throw failure;
+				})(),
+			}),
+			read: (client) => viaIterable((client as Bag).items),
+			before: [FIRST],
 		},
 	],
 ];
@@ -206,12 +239,13 @@ function loggedRecord(): Record<string, unknown> {
 describe("serverFnErrors on a failure the result delivers after the handler returned", () => {
 	it.each(ROWS)(
 		"%s, failing with %s: the client reads the 500 INTERNAL AppError, never the message, and one record is logged",
-		async (_form, _label, { result, read }, failure) => {
+		async (_form, _label, { result, read, before }, failure) => {
 			const { wire, client } = await overTheWire(await callServerFn(result(failure)));
 
 			expect(wire).not.toContain("Failed query");
 			expect(wire).not.toContain(DATABASE_PASSWORD);
 			const got = await read(client);
+			expect(got.before).toEqual(before);
 			expect(got.failure).toBeInstanceOf(AppError);
 			expect(got.failure).toMatchObject({
 				message: "Internal server error",

@@ -29,7 +29,7 @@ interface Container {
 	entries: [key: unknown, value: unknown][];
 }
 
-type SourceKind = "thenable";
+type SourceKind = "thenable" | "iterable";
 
 /** The containers reached from a root: each one's slots, the sources they hold, who holds whom. */
 interface Scan {
@@ -121,6 +121,9 @@ function isObject(value: unknown): value is object {
 
 function sourceKind(value: object): SourceKind | undefined {
 	if (typeof (value as { then?: unknown }).then === "function") return "thenable";
+	if (typeof (value as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === "function") {
+		return "iterable";
+	}
 	return undefined;
 }
 
@@ -189,9 +192,57 @@ function wrap(source: object, kind: SourceKind, session: Session): unknown {
 	const known = session.wrappers.get(source);
 	if (known !== undefined) return known;
 	const wrapper =
-		kind === "thenable" ? guardThenable(source as PromiseLike<unknown>, session) : source;
+		kind === "thenable"
+			? guardThenable(source as PromiseLike<unknown>, session)
+			: guardIterable(source as AsyncIterable<unknown>, session);
 	session.wrappers.set(source, wrapper);
 	return wrapper;
+}
+
+/**
+ * An async iterable over what `source` yields, its own enumerable properties
+ * copied as they are. Each iterator it makes starts one of `source` (lazily,
+ * as `source`'s would).
+ */
+function guardIterable(source: AsyncIterable<unknown>, session: Session): AsyncIterable<unknown> {
+	return { ...source, [Symbol.asyncIterator]: () => guardIterator(source, session) };
+}
+
+/**
+ * Yields what `source` yields, each item walked, and returns what it returns;
+ * a failure to start, step or stop becomes `onFailure`'s answer. Ending it
+ * early (`return`, a `break` in `for await`) ends `source`'s iterator too.
+ */
+async function* guardIterator(
+	source: AsyncIterable<unknown>,
+	session: Session,
+): AsyncGenerator<unknown, unknown> {
+	const iterator = await attempt(() => source[Symbol.asyncIterator](), session);
+	// Whether `iterator` is left suspended at an item, and so needs its `return` if this one ends.
+	let open = false;
+	try {
+		for (;;) {
+			open = false;
+			const step = await attempt(async () => {
+				const next = await iterator.next();
+				return { done: next.done === true, value: next.value };
+			}, session);
+			if (step.done) return walk(step.value, session);
+			open = true;
+			yield walk(step.value, session);
+		}
+	} finally {
+		if (open) await attempt(async () => iterator.return?.(), session);
+	}
+}
+
+/** What `run` gives, awaited; its failure, thrown or rejected, becomes `onFailure`'s answer. */
+async function attempt<T>(run: () => T | PromiseLike<T>, session: Session): Promise<T> {
+	try {
+		return await run();
+	} catch (failure) {
+		throw session.onFailure(failure);
+	}
 }
 
 /**

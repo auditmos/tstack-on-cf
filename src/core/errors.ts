@@ -1,8 +1,25 @@
-const ERROR_CODES = ["VALIDATION", "NOT_FOUND", "CONFLICT", "UNAUTHORIZED", "INTERNAL"] as const;
+/** The core codes of the cross-template error contract (#44): clients branch on these. */
+const ERROR_CODES = [
+	"VALIDATION",
+	"BAD_REQUEST",
+	"UNAUTHORIZED",
+	"FORBIDDEN",
+	"NOT_FOUND",
+	"CONFLICT",
+	"RATE_LIMITED",
+	"INTERNAL",
+] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
 export class AppError extends Error {
+	/**
+	 * The id the server-function boundary (`serverFnErrors`) logged the request
+	 * under, set on every `AppError` that crosses it; the API sends its own in
+	 * the response body instead.
+	 */
+	requestId?: string;
+
 	constructor(
 		message: string,
 		public code: ErrorCode,

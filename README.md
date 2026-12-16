@@ -27,10 +27,11 @@ The following files exist purely to demonstrate the server-function + middleware
 
 - `src/core/middleware/example-middleware.ts`
 - `src/core/functions/example-functions.ts`
+- `src/core/functions/example-input.ts`
 - `src/components/demo/middleware-demo.tsx`
 - `src/components/demo/index.ts`
 
-After deleting, also drop the matching `src/readme-demo-cleanup.test.ts` (it exists to keep this list honest) and run `pnpm knip` to catch any stragglers.
+Delete the `*.test.ts` files beside them too. After deleting, also drop the matching `src/readme-demo-cleanup.test.ts` (it exists to keep this list honest) and run `pnpm knip` to catch any stragglers.
 
 ## Why this template
 
@@ -388,8 +389,10 @@ Every response carries an `X-Request-Id` header: the caller's own, if it is well
 | A list | 200 | `{ data, pagination }` |
 | A delete | 204 | none |
 | An `AppError` (service, validation, your middleware) | its status | `{ error, code, field?, requestId }` |
-| Hono's `HTTPException` (e.g. `bearerAuth`) | its status | `{ error, requestId }` |
-| Anything unexpected | 500 | `{ error: "Internal server error", requestId }` |
+| Hono's `HTTPException` (e.g. `bearerAuth`) | its status | `{ error, code, requestId }`, plus a prepared JSON body's other fields |
+| Anything unexpected | 500 | `{ error: "Internal server error", code: "INTERNAL", requestId }` |
+
+Clients branch on `code`, never on `error`. An `HTTPException` takes its `code` from its prepared JSON body, else from its status (400 `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 429 `RATE_LIMITED`, other 4xx `BAD_REQUEST`, 5xx `INTERNAL`).
 
 `onErrorHandler` (`src/hono/middleware/error-handler.ts`) renders every failure. It logs the unexpected ones with the same `requestId`, so a client's report can be matched to the log line, and their message never reaches the client. `parseRequest` and `parseJsonBody` (`src/hono/validation.ts`) throw a `VALIDATION` error carrying the first failing field's message and its name, which is what lets the form show it under that field. A body that is not JSON is a 400 as well. Read bodies only through `parseJsonBody`, which `src/hono/request-bodies.test.ts` enforces. The health endpoints keep their own probe-oriented shapes.
 
@@ -448,7 +451,7 @@ const clientsEndpoint = createHono(requireApiKey);
 
 Attach it per endpoint, or on the `createHono()` call in `src/hono/api.ts` to cover every mounted route at once. Existing call sites are untouched — `createHono()` with no arguments is exactly what it was, an unauthenticated endpoint.
 
-Hono's own middleware works here too: `createHono(bearerAuth({ token: … }))` throws an `HTTPException`, which `onErrorHandler` renders as `{ error, requestId }` with the 401's `WWW-Authenticate` header intact. Put middleware you write in `src/hono/middleware/`, and make it throw rather than `return c.json(...)` — a returned body skips `onErrorHandler` and loses its `requestId`, so the `no-middleware-json-response` Biome plugin fails lint on it.
+Hono's own middleware works here too: `createHono(bearerAuth({ token: … }))` throws an `HTTPException`, which `onErrorHandler` renders as `{ error: "Unauthorized", code: "UNAUTHORIZED", requestId }` with the 401's `WWW-Authenticate` header intact. Put middleware you write in `src/hono/middleware/`, and make it throw rather than `return c.json(...)` — a returned body skips `onErrorHandler` and loses its `requestId`, so the `no-middleware-json-response` Biome plugin fails lint on it.
 
 **Before you deploy:**
 
@@ -466,6 +469,7 @@ Error infrastructure lives in `src/core/errors.ts`:
 
 ```ts
 export class AppError extends Error {
+  requestId?: string; // set by serverFnErrors on every AppError leaving a server function
   constructor(
     message: string,
     public code: ErrorCode,
@@ -488,7 +492,8 @@ export function isUniqueViolation(error: unknown): boolean { /* ... */ }
 - On the client, turn a failed response into an `ApiError` with `toApiError(res, fallback)`; it keeps the API's status, code, field and `requestId`. The clients form shows that id as "Reference" under a whole-form error, so a user can quote it.
 - Never throw a bare `Error`: the `no-raw-throw` Biome plugin fails lint on `throw new Error(` anywhere in `src/` outside tests. The `no-then-chains` plugin rejects `.then()` chains in favour of `await`.
 - Check `error.cause.code` (not `error.message`) when inspecting Drizzle errors — the raw Postgres code lives on `cause`. `isUniqueViolation()` is the idiomatic way to detect `23505` conflicts.
-- Unexpected errors propagate to `onErrorHandler`, which logs them with the request's `requestId`.
+- Unexpected errors propagate to the one error boundary of their side, which logs them once with the request's `requestId` and answers "Internal server error": `onErrorHandler` in the API, `serverFnErrors` in a server function.
+- A server function throws `AppError` for an expected failure, validates its input with `parseRequest`, and has no `try`/`catch` of its own. `serverFnErrors`, registered in `src/start.tsx`, sets the error's `requestId`; `appErrorAdapter` brings it to the browser as an `AppError` with its `code`, `status`, `field` and `requestId`. A thrown `redirect()`, `notFound()` or `Response` passes unchanged.
 
 See `.claude/rules/error-handling.md` for the full convention and [docs/decisions/error-handling.md](docs/decisions/error-handling.md) for why it is shaped this way.
 
@@ -502,14 +507,19 @@ export const exampleMiddleware = createMiddleware({ type: "function" }).server(
   async ({ next }) => next({ context: { data: "Context from middleware" } }),
 );
 
-// src/core/functions/example-functions.ts
+// src/core/functions/example-input.ts: a named validator lives apart from the
+// server functions, or its export would ship Zod to the browser
 const ExampleInputSchema = z.object({ exampleKey: z.string().min(1) });
 
+export function validateExampleInput(input: z.input<typeof ExampleInputSchema>) {
+  // bad input throws a 400 VALIDATION AppError naming its field
+  return parseRequest(ExampleInputSchema, input);
+}
+
+// src/core/functions/example-functions.ts
 export const exampleFunction = createServerFn()
   .middleware([exampleMiddleware])
-  .inputValidator((data: z.infer<typeof ExampleInputSchema>) =>
-    ExampleInputSchema.parse(data),
-  )
+  .validator(validateExampleInput)
   .handler(async (ctx) => {
     // ctx.data — validated input
     // ctx.context — middleware context

@@ -1,6 +1,6 @@
 # Decision: one error renderer, services return `Result<T>`, every error body carries `requestId`
 
-**Status:** accepted · **Applies to:** `src/hono/`, `src/core/errors.ts`, `biome.json`, `.biome-plugins/`
+**Status:** accepted · **Applies to:** `src/hono/`, `src/core/errors.ts`, `src/core/unhandled-error.ts`, `src/core/middleware/server-fn-errors.ts`, `src/start.tsx`, `biome.json`, `.biome-plugins/`
 
 ## Decision
 
@@ -11,11 +11,104 @@ this repository:
   keeps a caller's well-formed `X-Request-Id`, else uses Cloudflare's `cf-ray`,
   else a UUID, and echoes it as `X-Request-Id`.
 - `onErrorHandler` (`src/hono/middleware/error-handler.ts`) is the only code
-  that writes an error body, and every body carries `requestId`:
+  that writes an error body, and every body carries `code` and `requestId`.
+  The body follows the error contract shared by the four Cloudflare templates,
+  [#44](https://github.com/auditmos/tstack-on-cf/issues/44) (points 1 and 2):
   - an `AppError` becomes `{ error, code, field?, requestId }` with its status;
-  - Hono's `HTTPException` becomes `{ error, requestId }` with its status and
-    its prepared response's headers;
-  - anything else is logged with `requestId` and becomes a generic 500.
+  - Hono's `HTTPException` becomes `{ error, code, requestId }` with its status
+    and its prepared response's headers (except `content-type` and
+    `content-length`). A prepared JSON object body's other fields are kept as
+    sent (e.g. `retryAfter`). `error` is the prepared JSON body's `error` if it
+    is a non-empty string, else the exception's message, else the prepared
+    body's text when it is not JSON (`bearerAuth`'s `Unauthorized`), else
+    `"Request failed"`. `code` is the prepared JSON body's `code` if it is a
+    non-empty string (even one outside `ErrorCode`), else the status's: 400
+    `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409
+    `CONFLICT`, 429 `RATE_LIMITED`, any other 4xx `BAD_REQUEST`, any 5xx
+    `INTERNAL`. A `requestId` in the prepared body is replaced. One of status
+    500 or more is also logged;
+  - anything else is logged and becomes a generic 500,
+    `{ error: "Internal server error", code: "INTERNAL", requestId }`.
+  An `AppError` is never logged, whatever its status: it is a deliberate answer.
+- An unexpected error is logged as one record (#44, point 6), written by
+  `logUnhandledError` in `src/core/unhandled-error.ts`, once, as
+  `console.error(JSON.stringify(record))`. The API calls it from
+  `onErrorHandler`; server functions call it from their boundary,
+  `serverFnErrors` (below).
+
+  ```json
+  { "message": "unhandled_error", "requestId": "…", "method": "GET", "route": "/api/clients/:id",
+    "error": { "name": "DrizzleQueryError", "message": "…", "stack": "…" } }
+  ```
+
+  - `route` is the route pattern, never the URL, which carries ids and the
+    query. In the API it is `routePath(c, -1)` from `hono/route`: the
+    endpoint's pattern, even when a `createHono` middleware threw.
+  - `name`, `message` and `stack` are always strings, and the function never
+    throws, whatever the thrown value or its fields hold: JavaScript does not
+    enforce an `Error`'s field types (`Object.assign(new Error(t), json)` can
+    make `message` an array). A field whose read throws counts as `undefined`.
+  - `error.name` is the error's `name`, or its class's name when `name` says
+    nothing: not a non-empty string, or the inherited `"Error"` that a subclass
+    such as Hono's `HTTPException` leaves. `"Error"` when the class has no
+    usable name either.
+  - `error.message` is `String(message)`; when that throws, the value's tag
+    (`[object Object]`), else `[unprintable]`. `stack` is kept only when it
+    is a non-empty string, and left out otherwise. A thrown value that is not an
+    `Error` is `{ name: "NonError", message }`, its text found the same way.
+  - The values of the Worker's secrets that are 8 or more characters long
+    become `[redacted]` in `error.name`, `error.message` and `error.stack`,
+    longest first, before `JSON.stringify`. The names are `SECRET_NAMES`, which
+    `src/secrets-contract.test.ts` keeps equal to `secrets.required` in every
+    block of `wrangler.jsonc`. Nothing else is redacted: the URL, headers and
+    body are never in the record.
+- Server functions have one error boundary of their own (#44, point 8; #47):
+  `serverFnErrors` in `src/core/middleware/server-fn-errors.ts`, registered in
+  `src/start.tsx` as `functionMiddleware`, so it runs first and wraps every
+  server function's handler, validators and later middleware.
+  - An `AppError` passes, with `requestId` set. It is not logged.
+  - A `redirect()`, a `notFound()` or a `Response` passes unchanged: Start
+    throws these on purpose, for navigation.
+  - Anything else, an `Error` or a value that is not one, is logged once with
+    `logUnhandledError` and replaced by
+    `new AppError("Internal server error", "INTERNAL", 500)`, so a database
+    message never reaches the browser. The record's `method` is the server
+    function's HTTP method and its `route` is `serverFn:<name>`, the name Start's
+    compiler gives the function (`serverFn:listClients`), or `serverFn:unknown`.
+    The secrets to redact come from `env` of `cloudflare:workers`.
+  - A thrown `null`, `""`, `0`, `false` or `NaN` counts as thrown too. Start's
+    chain rethrows only a truthy error, so these come back as the result's
+    `error` instead, and the boundary reads them there. A thrown `undefined`
+    cannot be told from a function that returns nothing, so it stays a success.
+  - `requestId` is the request's `cf-ray`, else a UUID, like the API's
+    generator; a browser calling a server function sends no `X-Request-Id`, so
+    none is read. It is drawn once per request, in a `WeakMap` keyed by Start's
+    current `Request`, so a server function calling another gets the same id
+    from every boundary it passes, and the client's error carries the id of the
+    one record. An `AppError` instance thrown in several requests (a module
+    constant) gets each request's own id.
+- `appErrorAdapter`, registered in `src/start.tsx` as a serialization adapter,
+  sends an `AppError`'s `message`, `code`, `status`, `field` and `requestId` to
+  the browser, which gets an `AppError` back. Without it, Start's
+  `ShallowErrorPlugin` sends the message only, as a plain `Error`. Start puts
+  the app's adapters ahead of the router's plugins, so this one matches first.
+  `src/core/middleware/server-fn-errors.test.ts` proves it with seroval, the
+  way Start serializes an error and its client reads it back, with and without
+  the adapter. The stack stays on the server.
+- Server functions throw `AppError` for an expected failure and need no
+  `try`/`catch` of their own. They validate input with `parseRequest`, typing
+  the parameter as the schema's input so a caller's `data` stays checked:
+  `.validator((input: z.input<typeof Schema>) => parseRequest(Schema, input))`.
+  Bad input is then a 400 `VALIDATION` `AppError` with its `field`. A validator
+  that is named, to be tested, lives in a module of its own, never exported from
+  the server-function file: Start's compiler drops what `.validator()` is given
+  from the client bundle, but an export of that file stays and ships Zod to the
+  browser, which put `/` over `pnpm budget`. The model is `validateExampleInput`
+  in `src/core/functions/example-input.ts`, used by `example-functions.ts`.
+- `ErrorCode` (`src/core/errors.ts`) holds the contract's eight core codes:
+  `VALIDATION`, `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`,
+  `CONFLICT`, `RATE_LIMITED`, `INTERNAL`. `toApiError` keeps those and drops
+  any other code.
 - Services in `src/hono/services/` hold the business rules and return
   `Result<T>` for failures their caller should expect (not found, conflict).
   Handlers `unwrap` the result, which returns the data or throws the `AppError`.
@@ -38,6 +131,13 @@ things were wrong with that:
 - **Rules lived in handlers.** `PUT /api/clients/:id` with a taken email
   returned a 500, because only the `POST` handler checked for a unique
   violation. A test reproduced that too.
+
+Server functions had no boundary. An error one threw reached the browser as
+`new Error(message)`: `ShallowErrorPlugin` serializes the message of any
+`Error`, so an `AppError` lost its `code`, `status` and `field`, and a
+`DrizzleQueryError` sent its SQL. `listClients` guarded itself with a
+`try`/`catch` that logged and rethrew; a server function without one leaked
+the database's message.
 
 The lint plugins in `.biome-plugins/` were rewrite-only (`=> .`) and never
 reported anything. `src/error-classes.test.ts` was the only real enforcement of
@@ -67,6 +167,28 @@ reported anything. `src/error-classes.test.ts` was the only real enforcement of
   class"). Rejected. hono-on-cf's API has no frontend in the same app. Here the
   React side branches on the API's status, code and field, and shows the
   `requestId` under a whole-form error.
+- **Log `c.req.path` or `c.req.routePath`.** Rejected. The path carries ids
+  and the query. `c.req.routePath` is deprecated in Hono 4.13 and, for an
+  error thrown in a `createHono` middleware, names the middleware's `/*`
+  pattern, not the endpoint's.
+- **Log the record object itself, as saas-on-cf does.** Rejected.
+  `src/core/structured-logging.test.ts` requires every server-side `console`
+  call to wrap its payload in `JSON.stringify`.
+- **Redact short secret values too.** Rejected. A 4-character username such as
+  `neon` would turn every mention of the provider into `[redacted]`.
+- **A `try`/`catch` in each server function**, as `listClients` had. Rejected.
+  The one a new server function forgets sends a raw database message to the
+  browser.
+- **Server functions return `Result<T>`** instead of throwing across the
+  boundary. Kept as the fallback only, should Start stop putting app adapters
+  ahead of `ShallowErrorPlugin`: it changes every server function's signature.
+- **Keep a `requestId` an `AppError` already has**, so an outer server
+  function's boundary does not replace the inner one's. Rejected. An `AppError`
+  kept in a module constant would carry the first request's id forever. One id
+  per request, read by every boundary, needs no such exception.
+- **Start's `.validator(Schema)`.** Rejected. A failed Zod schema throws a plain
+  `Error` whose message is the JSON of every issue, which the boundary has to
+  treat as unexpected: a logged 500 for a user's typo.
 - **Keep throwing `AppError` from handlers, with no service layer.** Rejected.
   Expected failures would stay invisible in signatures, and rules would keep
   being duplicated per handler, which is how the `PUT` 409 was missed.
@@ -92,6 +214,14 @@ a branch on every call.
 - **A caller chooses its own `requestId`.** A well-formed `X-Request-Id` is
   trusted, so a client can reuse or collide ids in logs. It is a correlation
   aid, not an audit identifier.
+- **A server function's unexpected failure reads "Internal server error"**,
+  where `listClients` used to say "Failed to fetch clients". The `requestId` on
+  the error is what ties it to the log.
+- **The adapter depends on Start's plugin order**, which is Start's internal
+  choice. The round-trip test fails if an upgrade (#43) changes it.
+- **A secret shorter than 8 characters reaches the log in clear**, and so does
+  any secret not declared in `secrets.required`. Redaction is a net for a
+  driver echoing its credentials, not a guarantee.
 - **Lint scope has gaps.**
   - `no-raw-throw` does not cover the root `drizzle-*.config.ts` files or
     `scripts/`.

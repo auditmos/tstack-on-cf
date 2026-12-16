@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { SECRET_NAMES } from "@/core/unhandled-error";
 
 const ROOT = resolve(__dirname, "..");
 const WORKFLOW_DIR = resolve(ROOT, ".github", "workflows");
@@ -52,6 +53,19 @@ describe("secrets contract", () => {
 	// that environment silently falls back to no declared secrets.
 	it.each(["staging", "production"])("repeats the same required secrets in env.%s", (env) => {
 		expect(config.env?.[env]?.secrets?.required).toEqual(config.secrets?.required);
+	});
+
+	// The log redacts only the secrets it knows by name, so a secret added to
+	// wrangler.jsonc but not to SECRET_NAMES would reach the log in clear.
+	const blocks: [string, EnvBlock][] = [
+		["the top level", config],
+		...Object.entries(config.env ?? {}).map(([env, block]): [string, EnvBlock] => [
+			`env.${env}`,
+			block,
+		]),
+	];
+	it.each(blocks)("the log's SECRET_NAMES equal secrets.required at %s", (_where, block) => {
+		expect([...SECRET_NAMES].sort()).toEqual([...(block.secrets?.required ?? [])].sort());
 	});
 
 	it("backs every key in the example vars template with a declared secret or var", () => {

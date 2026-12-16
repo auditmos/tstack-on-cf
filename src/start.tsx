@@ -1,4 +1,5 @@
 import { createStart } from "@tanstack/react-start";
+import { appErrorAdapter, serverFnErrors } from "@/core/middleware/server-fn-errors";
 
 declare module "@tanstack/react-start" {
 	interface Register {
@@ -13,6 +14,9 @@ declare module "@tanstack/react-start" {
 export const startInstance = createStart(() => {
 	return {
 		defaultSsr: true,
+		// Every server function's error boundary, and the adapter that brings its AppError to the client whole.
+		functionMiddleware: [serverFnErrors],
+		serializationAdapters: [appErrorAdapter],
 	};
 });
 

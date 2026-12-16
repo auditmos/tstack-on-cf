@@ -29,7 +29,7 @@ export class InvariantError extends Error {
 
 /**
  * A failed call to this app's API, rebuilt on the client from the JSON body
- * `apiHono.onError` sends, so the UI can branch on status, code, and field
+ * `onErrorHandler` sends, so the UI can branch on status, code, and field
  * rather than on a message string. Build it with `toApiError`.
  */
 export class ApiError extends Error {
@@ -45,17 +45,22 @@ export class ApiError extends Error {
 }
 
 /**
- * @public
- *
- * Nothing in this template returns a `Result` — the endpoints throw `AppError`
- * and let the Hono error handler map it. It ships anyway because it is half of
- * the convention `.claude/rules/error-handling.md` states and the README
- * documents: throw for the unexpected, return a `Result` when the caller has to
- * branch on failure without a try/catch. A cloner writing that second kind of
- * function should find the type already here, spelled the way the rules spell
- * it, rather than invent a fourth shape for it.
+ * What a service in `src/hono/services/` returns: its data, or the `AppError`
+ * for a failure the caller is expected to handle (not found, conflict). Putting
+ * those failures in the return type keeps them visible in the signature;
+ * anything unexpected still throws.
  */
 export type Result<T> = { ok: true; data: T } | { ok: false; error: AppError };
+
+/**
+ * The data of a successful `Result`, or its `AppError` thrown, so a handler
+ * never writes error JSON itself and `onErrorHandler` stays the API's one
+ * error renderer.
+ */
+export function unwrap<T>(result: Result<T>): T {
+	if (!result.ok) throw result.error;
+	return result.data;
+}
 
 export function isUniqueViolation(error: unknown): boolean {
 	if (!(error instanceof Error)) return false;

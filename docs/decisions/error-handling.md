@@ -1,0 +1,119 @@
+# Decision: one error renderer, services return `Result<T>`, every error body carries `requestId`
+
+**Status:** accepted · **Applies to:** `src/hono/`, `src/core/errors.ts`, `biome.json`, `.biome-plugins/`
+
+## Decision
+
+The API follows the error model of the sibling template hono-on-cf, adapted to
+this repository:
+
+- `requestId()` from `hono/request-id` runs first on every `/api/*` request. It
+  keeps a caller's well-formed `X-Request-Id`, else uses Cloudflare's `cf-ray`,
+  else a UUID, and echoes it as `X-Request-Id`.
+- `onErrorHandler` (`src/hono/middleware/error-handler.ts`) is the only code
+  that writes an error body, and every body carries `requestId`:
+  - an `AppError` becomes `{ error, code, field?, requestId }` with its status;
+  - Hono's `HTTPException` becomes `{ error, requestId }` with its status and
+    its prepared response's headers;
+  - anything else is logged with `requestId` and becomes a generic 500.
+- Services in `src/hono/services/` hold the business rules and return
+  `Result<T>` for failures their caller should expect (not found, conflict).
+  Handlers `unwrap` the result, which returns the data or throws the `AppError`.
+- Middleware short-circuits by throwing, never by returning `c.json(...)`.
+- Three Biome plugins enforce it: `no-raw-throw` (`src/`, not tests),
+  `no-then-chains` (everywhere) and `no-middleware-json-response`
+  (`src/hono/middleware/`, except `error-handler.ts`).
+
+## Context
+
+Before this change, handlers caught Postgres errors and threw `AppError`
+themselves, and `apiHono.onError` rendered `{ error, code, field? }`. Three
+things were wrong with that:
+
+- **No correlation.** An error body gave a user nothing to quote that matched a
+  log line.
+- **Hono's own middleware broke.** Any `HTTPException`, including the 401 from
+  `bearerAuth`, fell through to the generic 500. A test reproduced it before
+  the fix.
+- **Rules lived in handlers.** `PUT /api/clients/:id` with a taken email
+  returned a 500, because only the `POST` handler checked for a unique
+  violation. A test reproduced that too.
+
+The lint plugins in `.biome-plugins/` were rewrite-only (`=> .`) and never
+reported anything. `src/error-classes.test.ts` was the only real enforcement of
+"no bare `Error`".
+
+## Alternatives considered
+
+- **Copy hono-on-cf exactly: a `resultToResponse` per handler file that writes
+  the error JSON.** Rejected. It makes two error renderers. In hono-on-cf the
+  service failures it renders are `{ error, code }`, without `requestId`.
+  `unwrap` throws the `AppError` instead, so every failure reaches the same
+  renderer, and the `requestId` and the shape stay in one place.
+- **`zValidator` from `@hono/zod-validator`**, as hono-on-cf uses. Rejected. Its
+  default hook answers with Zod's `safeParse` result, not
+  `{ error, code, field, requestId }`. The frontend's forms read `field` to put
+  the message under the right input. `parseRequest` and `parseJsonBody` stay.
+- **Return `err.message` on a 500**, as hono-on-cf's handler does. Rejected. A
+  `DrizzleQueryError`'s message is `"Failed query: <SQL>\nparams: <values>"`,
+  so it would send the client the SQL and the row's values. The message is
+  logged and the client gets "Internal server error".
+- **A hand-written request-id middleware**, as hono-on-cf has. Rejected in
+  favour of Hono's built-in one. hono-on-cf echoes any incoming `X-Request-Id`
+  as it came. The built-in one accepts at most 255 characters from `[\w\-=]`
+  and replaces anything else, so a caller cannot inject into the response
+  header or the log line.
+- **Drop `ApiError`**, as hono-on-cf's rules say ("don't add an `ApiError`
+  class"). Rejected. hono-on-cf's API has no frontend in the same app. Here the
+  React side branches on the API's status, code and field.
+- **Keep throwing `AppError` from handlers, with no service layer.** Rejected.
+  Expected failures would stay invisible in signatures, and rules would keep
+  being duplicated per handler, which is how the `PUT` 409 was missed.
+
+## Why
+
+The `requestId` that a user can read off an error body is the same one in the
+`X-Request-Id` header and in the logged line. That turns "it failed" into a
+single log search. It only holds if every error body passes through one
+renderer, which is why `unwrap` throws rather than rendering. The same reason
+makes middleware throw, and a plugin enforces it because nothing else would
+notice a middleware returning its own JSON.
+
+The service's `Result<T>` keeps the expected failures in its signature, where
+the next endpoint author sees them. `unwrap` keeps that from costing the handler
+a branch on every call.
+
+## Trade-offs accepted
+
+- **`unwrap` throws.** A failure travels as a return value only from the service
+  to the handler. Past that, it is an exception. The type documents the
+  failure; it does not make the handler pattern-match on it.
+- **A caller chooses its own `requestId`.** A well-formed `X-Request-Id` is
+  trusted, so a client can reuse or collide ids in logs. It is a correlation
+  aid, not an audit identifier.
+- **Lint scope has gaps.**
+  - `no-raw-throw` does not cover the root `drizzle-*.config.ts` files or
+    `scripts/`.
+  - `no-middleware-json-response` only sees `src/hono/middleware/`, so
+    middleware written inline in an endpoint file is not checked.
+  - `@ts-expect-error` and `TODO` comments are not enforced: Biome's
+    `noTsIgnore` covers only `@ts-ignore`, and Grit cannot match comments. The
+    deleted `no-ts-ignore`, `no-as-any` and `no-todo-comments` plugins never
+    reported, so nothing that worked was lost. `as any` is still caught, by
+    `noExplicitAny`.
+- **`ApiError` does not carry `requestId` yet.** The body has it, but the
+  client drops it when it builds an `ApiError`.
+
+## Decide differently when
+
+- **The API's callers are external machines with a published error schema.**
+  `zValidator` with a custom hook that throws `AppError` would then cost
+  nothing, and buys you `c.req.valid()` typing.
+- **A proxy in front of the Worker passes untrusted `X-Request-Id` headers on,
+  and log correlation must be tamper-proof.** Stop trusting the caller's id.
+  `headerName: ""` makes `requestId()` ignore the incoming header, but it also
+  stops the middleware echoing `X-Request-Id`, so set that response header
+  yourself.
+- **A service grows a failure the handler must branch on** (e.g. "created"
+  versus "already existed"). Match on `result.ok` in that handler rather than
+  widening `unwrap`.

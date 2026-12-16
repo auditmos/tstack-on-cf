@@ -1,6 +1,9 @@
+import { bearerAuth } from "hono/bearer-auth";
+import { HTTPException } from "hono/http-exception";
 import { vi } from "vitest";
 import { AppError } from "@/core/errors";
 import { apiHono } from "./api";
+import { createHono } from "./factory";
 
 describe("apiHono global error handler", () => {
 	beforeAll(() => {
@@ -10,9 +13,15 @@ describe("apiHono global error handler", () => {
 		apiHono.get("/test/boom", () => {
 			throw new Error("internal db secret leaked here");
 		});
+		apiHono.get("/test/http-exception", () => {
+			throw new HTTPException(403, { message: "forbidden" });
+		});
+		const guarded = createHono(bearerAuth({ token: "secret" }));
+		guarded.get("/ping", (c) => c.json({ ok: true }));
+		apiHono.route("/test/bearer", guarded);
 	});
 
-	it("converts AppError to JSON with status, code, and field", async () => {
+	it("converts AppError to JSON with status, code, field, and the request id", async () => {
 		const res = await apiHono.request("/api/test/app-error");
 
 		expect(res.status).toBe(400);
@@ -20,23 +29,52 @@ describe("apiHono global error handler", () => {
 			error: "bad input",
 			code: "VALIDATION",
 			field: "email",
+			requestId: res.headers.get("x-request-id"),
+		});
+	});
+
+	it("renders an HTTPException with its own status and message", async () => {
+		const res = await apiHono.request("/api/test/http-exception");
+
+		expect(res.status).toBe(403);
+		expect(await res.json()).toEqual({
+			error: "forbidden",
+			requestId: res.headers.get("x-request-id"),
+		});
+	});
+
+	// Hono's own middleware throws HTTPException with a prepared response, and
+	// its headers are part of the answer: a 401 must say how to authenticate.
+	it("keeps the status, body text, and headers of Hono middleware's HTTPException", async () => {
+		const res = await apiHono.request("/api/test/bearer/ping");
+
+		expect(res.status).toBe(401);
+		expect(res.headers.get("www-authenticate")).toContain("Bearer");
+		expect(await res.json()).toEqual({
+			error: "Unauthorized",
+			requestId: res.headers.get("x-request-id"),
 		});
 	});
 
 	it("returns generic 500 JSON on unexpected error without leaking stack or message", async () => {
-		const res = await apiHono.request("/api/test/boom");
-
-		expect(res.status).toBe(500);
-		const body = (await res.json()) as Record<string, unknown>;
-		expect(body.error).toBe("Internal server error");
-		expect(body).not.toHaveProperty("stack");
-		expect(JSON.stringify(body)).not.toContain("internal db secret leaked here");
-	});
-
-	it("emits a structured JSON log line on unexpected error", async () => {
 		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 		try {
-			await apiHono.request("/api/test/boom");
+			const res = await apiHono.request("/api/test/boom");
+
+			expect(res.status).toBe(500);
+			expect(await res.json()).toEqual({
+				error: "Internal server error",
+				requestId: res.headers.get("x-request-id"),
+			});
+		} finally {
+			errorSpy.mockRestore();
+		}
+	});
+
+	it("emits a structured JSON log line carrying the request id on unexpected error", async () => {
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const res = await apiHono.request("/api/test/boom");
 
 			expect(errorSpy).toHaveBeenCalledTimes(1);
 			const logged = errorSpy.mock.calls[0]?.[0];
@@ -45,8 +83,44 @@ describe("apiHono global error handler", () => {
 			expect(parsed.message).toBe("unhandled error");
 			expect(parsed.error).toBe("internal db secret leaked here");
 			expect(parsed.path).toBe("/api/test/boom");
+			expect(parsed.requestId).toBe(res.headers.get("x-request-id"));
 		} finally {
 			errorSpy.mockRestore();
 		}
+	});
+});
+
+describe("apiHono request id", () => {
+	it("sends an X-Request-Id on successful responses too", async () => {
+		const res = await apiHono.request("/api/health/live");
+
+		expect(res.status).toBe(200);
+		expect(res.headers.get("x-request-id")).toMatch(/^[\w-]+$/);
+	});
+
+	it("keeps a well-formed X-Request-Id the caller sent", async () => {
+		const res = await apiHono.request("/api/health/live", {
+			headers: { "x-request-id": "trace-123" },
+		});
+
+		expect(res.headers.get("x-request-id")).toBe("trace-123");
+	});
+
+	it("falls back to Cloudflare's cf-ray, so the id matches the edge logs", async () => {
+		const res = await apiHono.request("/api/health/live", {
+			headers: { "cf-ray": "8f1a2b3c4d5e6f70-WAW" },
+		});
+
+		expect(res.headers.get("x-request-id")).toBe("8f1a2b3c4d5e6f70-WAW");
+	});
+
+	it("replaces a malformed X-Request-Id rather than echoing it", async () => {
+		const res = await apiHono.request("/api/health/live", {
+			headers: { "x-request-id": "bad id;<script>" },
+		});
+
+		const id = res.headers.get("x-request-id");
+		expect(id).not.toBe("bad id;<script>");
+		expect(id).toMatch(/^[\w-]+$/);
 	});
 });

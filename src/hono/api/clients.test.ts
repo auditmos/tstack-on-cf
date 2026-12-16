@@ -102,6 +102,7 @@ describe("clients API validation errors", () => {
 			error: "Invalid email format",
 			code: "VALIDATION",
 			field: "email",
+			requestId: expect.any(String),
 		});
 	});
 
@@ -121,6 +122,7 @@ describe("clients API validation errors", () => {
 		expect(await res.json()).toEqual({
 			error: "Request body must be valid JSON",
 			code: "VALIDATION",
+			requestId: expect.any(String),
 		});
 	});
 
@@ -132,6 +134,7 @@ describe("clients API validation errors", () => {
 			error: "Invalid ID format",
 			code: "VALIDATION",
 			field: "id",
+			requestId: expect.any(String),
 		});
 	});
 
@@ -140,5 +143,68 @@ describe("clients API validation errors", () => {
 
 		expect(res.status).toBe(400);
 		expect(await res.json()).toMatchObject({ code: "VALIDATION", field: "limit" });
+	});
+});
+
+/** What Drizzle throws on a unique constraint: the pg error sits on `cause`. */
+function uniqueViolation(): Error {
+	const pgError = Object.assign(new Error("duplicate key value"), { code: "23505" });
+	return new Error("Failed query: insert into clients", { cause: pgError });
+}
+
+describe("clients API domain errors", () => {
+	it.each([
+		["GET", () => vi.mocked(getClient).mockResolvedValue(null)],
+		["PUT", () => vi.mocked(updateClient).mockResolvedValue(null)],
+		["DELETE", () => vi.mocked(deleteClient).mockResolvedValue(false)],
+	] as const)("answers a %s for an unknown id with 404", async (method, findsNothing) => {
+		findsNothing();
+
+		const body = method === "PUT" ? JSON.stringify({ name: "Ada" }) : undefined;
+		const res = await send(method, `/api/clients/${ADA.id}`, body);
+
+		expect(res.status).toBe(404);
+		expect(await res.json()).toEqual({
+			error: "Client not found",
+			code: "NOT_FOUND",
+			requestId: expect.any(String),
+		});
+	});
+
+	it.each([
+		["POST", "/api/clients", createClient],
+		["PUT", `/api/clients/${ADA.id}`, updateClient],
+	] as const)("answers a %s with a taken email with 409 on the email field", async (method, path, query) => {
+		vi.mocked(query).mockRejectedValue(uniqueViolation());
+
+		const res = await send(
+			method,
+			path,
+			JSON.stringify({ name: "Ada", surname: "Lovelace", email: ADA.email }),
+		);
+
+		expect(res.status).toBe(409);
+		expect(await res.json()).toEqual({
+			error: "Email already exists",
+			code: "CONFLICT",
+			field: "email",
+			requestId: expect.any(String),
+		});
+	});
+
+	it("lets any other database failure become the generic 500", async () => {
+		vi.mocked(createClient).mockRejectedValue(new Error("connection reset"));
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const res = await post({ name: "Ada", surname: "Lovelace", email: ADA.email });
+
+			expect(res.status).toBe(500);
+			expect(await res.json()).toEqual({
+				error: "Internal server error",
+				requestId: expect.any(String),
+			});
+		} finally {
+			errorSpy.mockRestore();
+		}
 	});
 });

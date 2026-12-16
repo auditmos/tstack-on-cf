@@ -1,4 +1,4 @@
-import { ApiError, AppError, isUniqueViolation, toApiError } from "./errors";
+import { ApiError, AppError, isUniqueViolation, toApiError, unwrap } from "./errors";
 
 describe("AppError", () => {
 	it("carries code, status, and optional field", () => {
@@ -90,5 +90,24 @@ describe("toApiError", () => {
 		expect(err.message).toBe("Teapot");
 		expect(err.code).toBeUndefined();
 		expect(err.field).toBeUndefined();
+	});
+});
+
+describe("unwrap", () => {
+	it("returns the data of a successful result", () => {
+		expect(unwrap({ ok: true, data: { id: 1 } })).toEqual({ id: 1 });
+	});
+
+	it("throws the very AppError a failed result carries", () => {
+		const error = new AppError("Client not found", "NOT_FOUND", 404);
+
+		let thrown: unknown;
+		try {
+			unwrap({ ok: false, error });
+		} catch (caught) {
+			thrown = caught;
+		}
+
+		expect(thrown).toBe(error);
 	});
 });

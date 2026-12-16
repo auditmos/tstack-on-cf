@@ -1,5 +1,7 @@
 # Universal TypeScript Rules
 
+Biome and `tsc` already enforce: no explicit `any` (`noExplicitAny`), no `@ts-ignore` (`noTsIgnore`), guarded index access (`noUncheckedIndexedAccess`), no `throw new Error(...)` in `src` (`no-raw-throw` plugin), no `.then()` chains (`no-then-chains` plugin), no `c.json` in `src/hono/middleware/` (`no-middleware-json-response` plugin). Fix the cause; never silence them.
+
 ## Type Safety
 
 - Prefer `unknown` over `any` (Biome rejects `any`), narrow with type guards

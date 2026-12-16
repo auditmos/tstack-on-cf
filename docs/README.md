@@ -21,6 +21,7 @@ re-derives either from scratch.
 | [Database driver](./decisions/database-driver.md) | The fetch-based Neon driver, not Hyperdrive — prerequisite count dominates for a template |
 | [Smart Placement](./decisions/smart-placement.md) | Ships commented out; enable it deliberately and measure |
 | [Agent support](./decisions/agent-support.md) | One first-class tool plus `AGENTS.md`; no mirrored agent definitions |
+| [Error handling](./decisions/error-handling.md) | hono-on-cf's model, adapted: services return `Result<T>`, one renderer, `requestId` in every error body |
 
 ## What belongs here
 

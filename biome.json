@@ -83,6 +83,18 @@
 					}
 				}
 			}
+		},
+		{
+			"includes": ["src/**", "!**/*.test.ts", "!**/*.test.tsx"],
+			"plugins": ["./.biome-plugins/no-raw-throw.grit"]
+		},
+		{
+			"includes": [
+				"src/hono/middleware/**",
+				"!src/hono/middleware/error-handler.ts",
+				"!**/*.test.ts"
+			],
+			"plugins": ["./.biome-plugins/no-middleware-json-response.grit"]
 		}
 	],
 	"files": {
@@ -102,11 +114,5 @@
 			"!.codex"
 		]
 	},
-	"plugins": [
-		"./.biome-plugins/no-raw-throw.grit",
-		"./.biome-plugins/no-then-chains.grit",
-		"./.biome-plugins/no-ts-ignore.grit",
-		"./.biome-plugins/no-as-any.grit",
-		"./.biome-plugins/no-todo-comments.grit"
-	]
+	"plugins": ["./.biome-plugins/no-then-chains.grit"]
 }

@@ -1,6 +1,12 @@
 export { createClient, deleteClient, getClient, getClients, updateClient } from "./queries";
 
-export type { Client, ClientCreateInput } from "./schema";
+export type {
+	Client,
+	ClientCreateInput,
+	ClientListResponse,
+	ClientUpdateInput,
+	PaginationRequest,
+} from "./schema";
 
 export {
 	ClientCreateRequestSchema,

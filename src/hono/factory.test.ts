@@ -37,7 +37,11 @@ describe("createHono middleware seam", () => {
 		const res = await apiHono.request("/api/test/guarded/ping");
 
 		expect(res.status).toBe(401);
-		expect(await res.json()).toEqual({ error: "Unauthorized", code: "UNAUTHORIZED" });
+		expect(await res.json()).toEqual({
+			error: "Unauthorized",
+			code: "UNAUTHORIZED",
+			requestId: expect.any(String),
+		});
 		expect(handled).toBe(false);
 	});
 });

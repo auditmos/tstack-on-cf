@@ -120,10 +120,14 @@ src/
 ├── hono/
 │   ├── factory.ts             # Typed Hono factory with CF Bindings
 │   ├── validation.ts          # parseRequest, parseJsonBody → VALIDATION AppError
-│   ├── api.ts                 # Router mounting /api/health, /api/clients
-│   └── api/
-│       ├── health.ts
-│       └── clients.ts         # REST CRUD for clients
+│   ├── api.ts                 # Router: requestId, onError, mounts /api/health, /api/clients
+│   ├── api/
+│   │   ├── health.ts
+│   │   └── clients.ts         # REST CRUD for clients — thin handlers
+│   ├── services/
+│   │   └── client-service.ts  # Business rules; returns Result<T>
+│   └── middleware/
+│       └── error-handler.ts   # onErrorHandler — the API's one error renderer
 ├── integrations/tanstack-query/
 ├── lib/
 ├── utils/
@@ -326,20 +330,34 @@ Per-env configs (`drizzle-dev.config.ts`, `drizzle-staging.config.ts`, `drizzle-
 
 ## REST API with Hono
 
-All `/api/*` routes are handled by Hono. Endpoints live in `src/hono/api/` and are mounted in `src/hono/api.ts`.
+All `/api/*` routes are handled by Hono. Endpoints live in `src/hono/api/` and are mounted in `src/hono/api.ts`. Each endpoint's business rules live in a service in `src/hono/services/`.
 
 ### Example: `/api/clients`
 
+A service returns `Result<T>`: its data, or the `AppError` for a failure the caller should expect. It never throws one.
+
+```ts
+// src/hono/services/client-service.ts
+export async function createClient(data: ClientCreateInput): Promise<Result<Client>> {
+  try {
+    return { ok: true, data: await clientQueries.createClient(data) };
+  } catch (error) {
+    if (isUniqueViolation(error)) {
+      return { ok: false, error: new AppError("Email already exists", "CONFLICT", 409, "email") };
+    }
+    throw error;
+  }
+}
+```
+
+The handler validates, calls the service, and `unwrap`s the result. `unwrap` returns the data or throws the `AppError`, so no handler writes error JSON:
+
 ```ts
 // src/hono/api/clients.ts
-import { AppError, isUniqueViolation } from "@/core/errors";
-import {
-  ClientCreateRequestSchema,
-  createClient,
-  getClients,
-  PaginationRequestSchema,
-} from "@/db/client";
+import { unwrap } from "@/core/errors";
+import { ClientCreateRequestSchema, PaginationRequestSchema } from "@/db/client";
 import { createHono } from "@/hono/factory";
+import * as clientService from "@/hono/services/client-service";
 import { parseJsonBody, parseRequest } from "@/hono/validation";
 
 const clientsEndpoint = createHono();
@@ -349,21 +367,12 @@ clientsEndpoint.get("/", async (c) => {
     limit: c.req.query("limit"),
     offset: c.req.query("offset"),
   });
-  const result = await getClients(pagination);
-  return c.json(result); // { data, pagination }
+  return c.json(unwrap(await clientService.getClients(pagination))); // { data, pagination }
 });
 
 clientsEndpoint.post("/", async (c) => {
   const data = await parseJsonBody(ClientCreateRequestSchema, c.req);
-  try {
-    const client = await createClient(data);
-    return c.json({ data: client }, 201);
-  } catch (err) {
-    if (isUniqueViolation(err)) {
-      throw new AppError("Email already exists", "CONFLICT", 409, "email");
-    }
-    throw err;
-  }
+  return c.json({ data: unwrap(await clientService.createClient(data)) }, 201);
 });
 
 export default clientsEndpoint;
@@ -371,24 +380,34 @@ export default clientsEndpoint;
 
 ### Response contract
 
+Every response carries an `X-Request-Id` header: the caller's own, if it is well-formed, else Cloudflare's `cf-ray`, else a UUID.
+
 | Outcome | Status | Body |
 |---------|--------|------|
 | One entity | 200, or 201 on create | `{ data }` |
 | A list | 200 | `{ data, pagination }` |
 | A delete | 204 | none |
-| A failure | the `AppError`'s status | `{ error, code, field? }` |
+| An `AppError` (service, validation, your middleware) | its status | `{ error, code, field?, requestId }` |
+| Hono's `HTTPException` (e.g. `bearerAuth`) | its status | `{ error, requestId }` |
+| Anything unexpected | 500 | `{ error: "Internal server error", requestId }` |
 
-Handlers throw `AppError` and `apiHono.onError` renders it. `parseRequest` and `parseJsonBody` (`src/hono/validation.ts`) throw a `VALIDATION` error carrying the first failing field's message and its name, which is what lets the form show it under that field. A body that is not JSON is a 400 as well — read bodies only through `parseJsonBody`, which `src/hono/request-bodies.test.ts` enforces. The health endpoints keep their own probe-oriented shapes.
+`onErrorHandler` (`src/hono/middleware/error-handler.ts`) renders every failure. It logs the unexpected ones with the same `requestId`, so a client's report can be matched to the log line, and their message never reaches the client. `parseRequest` and `parseJsonBody` (`src/hono/validation.ts`) throw a `VALIDATION` error carrying the first failing field's message and its name, which is what lets the form show it under that field. A body that is not JSON is a 400 as well. Read bodies only through `parseJsonBody`, which `src/hono/request-bodies.test.ts` enforces. The health endpoints keep their own probe-oriented shapes.
 
 ### Mounting a New Endpoint
 
 ```ts
 // src/hono/api.ts
-import { createHono } from "./factory";
+import { requestId } from "hono/request-id";
 import clientsEndpoint from "@/hono/api/clients";
 import healthEndpoint from "@/hono/api/health";
+import { createHono } from "./factory";
+import { onErrorHandler } from "./middleware/error-handler";
 
-export const apiHono = createHono().basePath("/api");
+export const apiHono = createHono(
+  requestId({ generator: (c) => c.req.header("cf-ray") ?? crypto.randomUUID() }),
+).basePath("/api");
+
+apiHono.onError(onErrorHandler);
 
 apiHono.route("/health", healthEndpoint);
 apiHono.route("/clients", clientsEndpoint);
@@ -429,6 +448,8 @@ const clientsEndpoint = createHono(requireApiKey);
 
 Attach it per endpoint, or on the `createHono()` call in `src/hono/api.ts` to cover every mounted route at once. Existing call sites are untouched — `createHono()` with no arguments is exactly what it was, an unauthenticated endpoint.
 
+Hono's own middleware works here too: `createHono(bearerAuth({ token: … }))` throws an `HTTPException`, which `onErrorHandler` renders as `{ error, requestId }` with the 401's `WWW-Authenticate` header intact. Put middleware you write in `src/hono/middleware/`, and make it throw rather than `return c.json(...)` — a returned body skips `onErrorHandler` and loses its `requestId`, so the `no-middleware-json-response` Biome plugin fails lint on it.
+
 **Before you deploy:**
 
 - Delete the demo surface or put authentication in front of it — `src/db/client/`, `src/hono/api/clients.ts`, and the `/clients` mount in `src/hono/api.ts`.
@@ -455,18 +476,21 @@ export class AppError extends Error {
 
 export type Result<T> = { ok: true; data: T } | { ok: false; error: AppError };
 
+export function unwrap<T>(result: Result<T>): T { /* data, or throws result.error */ }
+
 export function isUniqueViolation(error: unknown): boolean { /* ... */ }
 ```
 
 - Use `AppError` for known, recoverable failures.
+- Services in `src/hono/services/` return `Result<T>` for the failures their caller should expect; handlers `unwrap` it, so `onErrorHandler` stays the API's one error renderer.
+- Middleware throws `AppError` or Hono's `HTTPException`; it never returns error JSON.
 - Use `InvariantError` for states that mean the code is wrong — it becomes a logged generic 500, and its message never reaches the client.
 - On the client, turn a failed response into an `ApiError` with `toApiError(res, fallback)`; it keeps the API's status, code and field.
-- Use `Result<T>` when a caller needs to branch on success/failure without throwing.
-- Never throw a bare `Error`: `src/error-classes.test.ts` fails the build on `throw new Error(` anywhere in `src/` outside tests.
+- Never throw a bare `Error`: the `no-raw-throw` Biome plugin fails lint on `throw new Error(` anywhere in `src/` outside tests. The `no-then-chains` plugin rejects `.then()` chains in favour of `await`.
 - Check `error.cause.code` (not `error.message`) when inspecting Drizzle errors — the raw Postgres code lives on `cause`. `isUniqueViolation()` is the idiomatic way to detect `23505` conflicts.
-- Unexpected errors propagate to the Hono global `onError` handler.
+- Unexpected errors propagate to `onErrorHandler`, which logs them with the request's `requestId`.
 
-See `.claude/rules/error-handling.md` for the full convention.
+See `.claude/rules/error-handling.md` for the full convention and [docs/decisions/error-handling.md](docs/decisions/error-handling.md) for why it is shaped this way.
 
 ## Server Functions & TanStack Query
 

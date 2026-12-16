@@ -13,12 +13,24 @@ paths:
 
 ## Middleware
 
-Middleware passed to `createHono()` runs on `*` before the endpoint's handlers. That is the one place to attach auth: an endpoint is only as protected as the factory call that built it. The template ships no middleware — see the README's "Security posture" section before deploying.
+Global, in `api.ts`: `requestId()` (a caller's well-formed `X-Request-Id`, else `cf-ray`, else a UUID — echoed as `X-Request-Id`) → `apiHono.onError(onErrorHandler)`.
 
-## Route Structure
+Middleware passed to `createHono()` runs on `*` before the endpoint's handlers. That is the one place to attach auth: an endpoint is only as protected as the factory call that built it. The template ships no auth — see the README's "Security posture" section before deploying.
 
-- Handlers: thin wrappers, call query functions from `@/db/{domain}`
-- Keep handlers focused on HTTP concerns (validation, status codes, response shape)
+Write your own middleware in `src/hono/middleware/`. It short-circuits by **throwing** — an `AppError`, or Hono's `HTTPException` (which Hono's own middleware, e.g. `bearerAuth`, already throws) — never by returning `c.json(...)`: that skips `onErrorHandler`, so the body loses `requestId`. The `no-middleware-json-response` Biome plugin fails lint on any `c.json` there except in `error-handler.ts`.
+
+## Handlers and Services
+
+- Handlers are thin: validate, call one service, `unwrap` its `Result<T>`, shape the success response
+- Services in `src/hono/services/{name}.ts` hold the business rules and the `@/db/{domain}` calls, and return `Result<T>` — a failure the caller should expect (not found, conflict) is `{ ok: false, error: AppError }`; anything unexpected still throws
+- `unwrap` from `@/core/errors` returns the data or throws the `AppError`, so `onErrorHandler` stays the one error renderer
+
+```ts
+clientsEndpoint.get('/:id', async (c) => {
+  const { id } = parseRequest(IdParamSchema, { id: c.req.param('id') })
+  return c.json({ data: unwrap(await clientService.getClientById(id)) })
+})
+```
 
 ## Request Validation
 
@@ -32,13 +44,20 @@ const { id } = parseRequest(IdParamSchema, { id: c.req.param('id') })
 const data = await parseJsonBody(ClientCreateRequestSchema, c.req)
 ```
 
-Read a JSON body only through `parseJsonBody`: `c.req.json()` throws a bare `SyntaxError` on malformed input, which the global handler turns into a 500. `src/hono/request-bodies.test.ts` enforces this. Not `zValidator`: its default hook answers with its own error shape, not `{ error, code, field? }`.
+Read a JSON body only through `parseJsonBody`: `c.req.json()` throws a bare `SyntaxError` on malformed input, which the global handler turns into a 500. `src/hono/request-bodies.test.ts` enforces this. Not `zValidator`: its default hook answers with its own error shape, not `{ error, code, field?, requestId }`.
 
-## Error Handling
+## Errors
 
-- Throw `AppError` from `@/core/errors` for known failures; which class when is in `error-handling.md`
-- Use `isUniqueViolation` for constraint conflicts
-- `apiHono.onError` in `src/hono/api.ts` is the one renderer: an `AppError` becomes `{ error, code, field? }` with its status, and anything else is logged and becomes a generic 500. Throw from a handler rather than returning error JSON
+`onErrorHandler` in `src/hono/middleware/error-handler.ts` renders every error body; each carries the `requestId` that the response's `X-Request-Id` header and the log line also carry.
+
+| Source | How | Body |
+|---|---|---|
+| Service | return `{ ok: false, error: AppError }`; the handler's `unwrap` throws it | `{ error, code, field?, requestId }` with the `AppError` status |
+| Validation | `parseRequest` / `parseJsonBody` throw a `VALIDATION` `AppError` | same, 400 |
+| Middleware short-circuit (auth, rate limit) | throw `AppError`, or `HTTPException` from `hono/http-exception` | `HTTPException` → `{ error, requestId }` with its status and its prepared response's headers (e.g. `WWW-Authenticate`) |
+| Anything unexpected | let it propagate | logged with `requestId`, then `{ error: "Internal server error", requestId }` with 500 — the message never leaves the Worker |
+
+Which error class when, and Postgres error mapping, are in `error-handling.md`.
 
 ## Response Patterns
 
@@ -46,7 +65,6 @@ Read a JSON body only through `parseJsonBody`: `c.req.json()` throws a bare `Syn
 return c.json({ data: client })              // one entity; add 201 on create
 return c.json({ data: rows, pagination })    // a list — pagination is { total, limit, offset, hasMore }
 return c.body(null, 204)                     // a delete
-throw new AppError('Client not found', 'NOT_FOUND', 404)
 ```
 
 The health endpoints are exempt: their bodies are shaped for probes.

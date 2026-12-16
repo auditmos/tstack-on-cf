@@ -18,11 +18,25 @@ Every error class lives in `src/core/errors.ts`. A bare `Error` gives callers, t
 | Class | Throw it for | What happens |
 |-------|--------------|--------------|
 | `AppError` | A known failure the API maps to a response | `onErrorHandler` sends `{ error, code, field?, requestId }` with its status — the message reaches the client. `code` is an `ErrorCode`, one of the contract's eight: `VALIDATION`, `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `RATE_LIMITED`, `INTERNAL` |
-| `HTTPException` (Hono's) | A middleware short-circuit; Hono's own middleware (`bearerAuth`, …) throws it | `{ error, code, requestId }` with its status, plus a prepared JSON body's other fields (e.g. `retryAfter`); its response's headers (e.g. `WWW-Authenticate`) are kept. `error`: the prepared JSON `error`, else its message, else a non-JSON prepared body's text, else `"Request failed"`. `code`: the prepared JSON `code`, else by status — 400 `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 429 `RATE_LIMITED`, other 4xx `BAD_REQUEST`, 5xx `INTERNAL` |
+| `HTTPException` (Hono's) | A middleware short-circuit; Hono's own middleware (`bearerAuth`, …) throws it | `{ error, code, requestId }` with its status, plus a prepared JSON body's other fields (e.g. `retryAfter`); its response's headers (e.g. `WWW-Authenticate`) are kept. `error`: the prepared JSON `error`, else its message, else a non-JSON prepared body's text, else `"Request failed"`. `code`: the prepared JSON `code`, else by status — 400 `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 429 `RATE_LIMITED`, other 4xx `BAD_REQUEST`, 5xx `INTERNAL`. Logged when its status is ≥ 500 |
 | `ApiError` | A failed fetch on the client, built with `toApiError(res, fallback)` | Keeps the API's status, code, field and `requestId` (body, else `X-Request-Id` header); falls back to `fallback` when the body is not JSON |
 | `InvariantError` | A state that means the code is wrong (wiring mistake, broken contract) | Not an `AppError`, so it becomes a logged generic 500 and its message never reaches the client |
 
-Add a new class only when none of these fits. Let unexpected errors propagate to `onErrorHandler`: it logs them with `requestId` and answers a generic 500.
+Add a new class only when none of these fits. Let unexpected errors propagate to `onErrorHandler`: it logs them and answers a generic 500.
+
+## Logging Unexpected Errors
+
+`logUnhandledError(error, { requestId, method, route }, env)` in `src/core/unhandled-error.ts` writes the one record of an unexpected error, once, as `console.error(JSON.stringify(record))`. Never log an unexpected error any other way.
+
+```json
+{ "message": "unhandled_error", "requestId": "…", "method": "GET", "route": "/api/clients/:id",
+  "error": { "name": "DrizzleQueryError", "message": "…", "stack": "…" } }
+```
+
+- **What is logged:** anything that is neither an `AppError` nor an `HTTPException`, and an `HTTPException` with status ≥ 500. An `AppError` (any status) and an `HTTPException` below 500 are deliberate answers, not logged.
+- **`route`** is the route pattern, never the URL: `routePath(c, -1)` from `hono/route` in the API (not the deprecated `c.req.routePath`).
+- **`error`** is `{ name, message, stack }`. `name` is the class's name when a subclass left it at `"Error"` (`HTTPException`); `stack` is left out when there is none; a non-`Error` value is `{ name: "NonError", message: String(value) }`.
+- **Redaction:** the values of the env's `SECRET_NAMES` that are 8+ characters long become `[redacted]` in `error.message` and `error.stack`. `SECRET_NAMES` must equal `secrets.required` in `wrangler.jsonc`; `src/secrets-contract.test.ts` fails when they differ, so add a new secret to both.
 
 ## Result Pattern
 

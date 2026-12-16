@@ -54,8 +54,8 @@ Read a JSON body only through `parseJsonBody`: `c.req.json()` throws a bare `Syn
 |---|---|---|
 | Service | return `{ ok: false, error: AppError }`; the handler's `unwrap` throws it | `{ error, code, field?, requestId }` with the `AppError` status |
 | Validation | `parseRequest` / `parseJsonBody` throw a `VALIDATION` `AppError` | same, 400 |
-| Middleware short-circuit (auth, rate limit) | throw `AppError`, or `HTTPException` from `hono/http-exception` | `HTTPException` → `{ error, code, requestId }` plus a prepared JSON body's other fields (e.g. `retryAfter`), with its status and its prepared response's headers (e.g. `WWW-Authenticate`) |
-| Anything unexpected | let it propagate | logged with `requestId`, then `{ error: "Internal server error", code: "INTERNAL", requestId }` with 500 — the message never leaves the Worker |
+| Middleware short-circuit (auth, rate limit) | throw `AppError`, or `HTTPException` from `hono/http-exception` | `HTTPException` → `{ error, code, requestId }` plus a prepared JSON body's other fields (e.g. `retryAfter`), with its status and its prepared response's headers (e.g. `WWW-Authenticate`); logged like the row below when its status is ≥ 500 |
+| Anything unexpected | let it propagate | logged as one redacted `unhandled_error` record (`{ message, requestId, method, route, error: { name, message, stack } }`, written by `logUnhandledError` in `src/core/unhandled-error.ts`), then `{ error: "Internal server error", code: "INTERNAL", requestId }` with 500 — the message never leaves the Worker |
 
 An `HTTPException`'s `error` is its prepared JSON body's `error`, else its message, else a non-JSON prepared body's text (`bearerAuth`'s `Unauthorized`), else `"Request failed"`. Its `code` is the prepared JSON body's `code`, else by status:
 

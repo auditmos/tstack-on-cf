@@ -1,6 +1,6 @@
 # Decision: one error renderer, services return `Result<T>`, every error body carries `requestId`
 
-**Status:** accepted · **Applies to:** `src/hono/`, `src/core/errors.ts`, `biome.json`, `.biome-plugins/`
+**Status:** accepted · **Applies to:** `src/hono/`, `src/core/errors.ts`, `src/core/unhandled-error.ts`, `biome.json`, `.biome-plugins/`
 
 ## Decision
 
@@ -25,9 +25,35 @@ this repository:
     non-empty string (even one outside `ErrorCode`), else the status's: 400
     `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409
     `CONFLICT`, 429 `RATE_LIMITED`, any other 4xx `BAD_REQUEST`, any 5xx
-    `INTERNAL`. A `requestId` in the prepared body is replaced;
-  - anything else is logged with `requestId` and becomes a generic 500,
+    `INTERNAL`. A `requestId` in the prepared body is replaced. One of status
+    500 or more is also logged;
+  - anything else is logged and becomes a generic 500,
     `{ error: "Internal server error", code: "INTERNAL", requestId }`.
+  An `AppError` is never logged, whatever its status: it is a deliberate answer.
+- An unexpected error is logged as one record (#44, point 6), written by
+  `logUnhandledError` in `src/core/unhandled-error.ts`, once, as
+  `console.error(JSON.stringify(record))`. The API calls it from
+  `onErrorHandler`; server functions will call it from their boundary
+  middleware (#47).
+
+  ```json
+  { "message": "unhandled_error", "requestId": "…", "method": "GET", "route": "/api/clients/:id",
+    "error": { "name": "DrizzleQueryError", "message": "…", "stack": "…" } }
+  ```
+
+  - `route` is the route pattern, never the URL, which carries ids and the
+    query. In the API it is `routePath(c, -1)` from `hono/route`: the
+    endpoint's pattern, even when a `createHono` middleware threw.
+  - `error.name` is the error's `name`, or its class's name when a subclass
+    left `name` at the inherited `"Error"` (Hono's `HTTPException` does).
+    `stack` is left out when the error has none. A thrown value that is not an
+    `Error` is `{ name: "NonError", message: String(value) }`.
+  - The values of the Worker's secrets that are 8 or more characters long
+    become `[redacted]` in `error.message` and `error.stack`, longest first,
+    before `JSON.stringify`. The names are `SECRET_NAMES`, which
+    `src/secrets-contract.test.ts` keeps equal to `secrets.required` in every
+    block of `wrangler.jsonc`. Nothing else is redacted: the URL, headers and
+    body are never in the record.
 - `ErrorCode` (`src/core/errors.ts`) holds the contract's eight core codes:
   `VALIDATION`, `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`,
   `CONFLICT`, `RATE_LIMITED`, `INTERNAL`. `toApiError` keeps those and drops
@@ -83,6 +109,15 @@ reported anything. `src/error-classes.test.ts` was the only real enforcement of
   class"). Rejected. hono-on-cf's API has no frontend in the same app. Here the
   React side branches on the API's status, code and field, and shows the
   `requestId` under a whole-form error.
+- **Log `c.req.path` or `c.req.routePath`.** Rejected. The path carries ids
+  and the query. `c.req.routePath` is deprecated in Hono 4.13 and, for an
+  error thrown in a `createHono` middleware, names the middleware's `/*`
+  pattern, not the endpoint's.
+- **Log the record object itself, as saas-on-cf does.** Rejected.
+  `src/core/structured-logging.test.ts` requires every server-side `console`
+  call to wrap its payload in `JSON.stringify`.
+- **Redact short secret values too.** Rejected. A 4-character username such as
+  `neon` would turn every mention of the provider into `[redacted]`.
 - **Keep throwing `AppError` from handlers, with no service layer.** Rejected.
   Expected failures would stay invisible in signatures, and rules would keep
   being duplicated per handler, which is how the `PUT` 409 was missed.
@@ -108,6 +143,9 @@ a branch on every call.
 - **A caller chooses its own `requestId`.** A well-formed `X-Request-Id` is
   trusted, so a client can reuse or collide ids in logs. It is a correlation
   aid, not an audit identifier.
+- **A secret shorter than 8 characters reaches the log in clear**, and so does
+  any secret not declared in `secrets.required`. Redaction is a net for a
+  driver echoing its credentials, not a guarantee.
 - **Lint scope has gaps.**
   - `no-raw-throw` does not cover the root `drizzle-*.config.ts` files or
     `scripts/`.

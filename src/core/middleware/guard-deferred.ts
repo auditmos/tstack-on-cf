@@ -228,8 +228,8 @@ function wrap(source: object, kind: SourceKind, session: Session): unknown {
 
 /**
  * A stream of `source`'s chunks, each walked, read only as its own reader
- * reads (no chunk is buffered ahead); its error, or a chunk's failed walk, becomes `onFailure`'s answer,
- * and cancelling it cancels `source`.
+ * reads (no chunk is buffered ahead); its error, or a chunk's failed walk,
+ * becomes `onFailure`'s answer, and cancelling it cancels `source`.
  */
 function guardStream(source: ReadableStream<unknown>, session: Session): ReadableStream<unknown> {
 	let reader: ReadableStreamDefaultReader<unknown> | undefined;
@@ -256,15 +256,36 @@ function guardStream(source: ReadableStream<unknown>, session: Session): Readabl
 
 /**
  * An async iterable over what `source` yields, with `source`'s own enumerable
- * properties, walked. Each iterator it makes starts one of `source` (lazily,
- * as `source`'s would). It is registered as `source`'s wrapper before the
- * properties are walked, so a property leading back to `source` gets it.
+ * properties, walked, and the well-known symbols seroval sends. When `source`
+ * is its own iterator (an async generator), so is the wrapper: it has the
+ * `next`, `return` and `throw` that `source` has (`guardSteps`), for a caller
+ * on the server. Else each iterator it makes guards one `source` makes. It is
+ * registered as `source`'s wrapper before the properties are walked, so a
+ * property leading back to `source` gets it.
  */
-function guardIterable(source: AsyncIterable<unknown>, session: Session): AsyncIterable<unknown> {
-	const wrapper = { [Symbol.asyncIterator]: () => guardIterator(source, session) };
+function guardIterable(source: AsyncIterable<unknown>, session: Session): object {
+	const wrapper = {};
 	session.wrappers.set(source, wrapper);
+	const own = source as unknown as AsyncIterator<unknown>;
+	const isIterator = typeof own.next === "function";
+	if (isIterator) guardSteps(wrapper, own, session);
+	hide(wrapper, Symbol.asyncIterator, () => {
+		let made: AsyncIterator<unknown>;
+		try {
+			made = source[Symbol.asyncIterator]();
+		} catch (failure) {
+			throw session.onFailure(failure);
+		}
+		if (isIterator && made === own) return wrapper;
+		const iterator = {};
+		hide(iterator, Symbol.asyncIterator, () => iterator);
+		return guardSteps(iterator, made, session);
+	});
 	const properties = walk(Object.fromEntries(Object.entries(source)), session) as object;
-	for (const [key, value] of Object.entries(properties)) put(wrapper, "object", key, value);
+	for (const [key, value] of Object.entries(properties)) {
+		// A guarded `next`, `return` or `throw` stays: `source`'s own is what it guards.
+		if (!Object.hasOwn(wrapper, key)) put(wrapper, "object", key, value);
+	}
 	for (const [symbol, value] of sentSymbols(source)) {
 		if (symbol !== Symbol.asyncIterator) put(wrapper, "object", symbol, value);
 	}
@@ -272,40 +293,36 @@ function guardIterable(source: AsyncIterable<unknown>, session: Session): AsyncI
 }
 
 /**
- * Yields what `source` yields, each item walked, and returns what it returns;
- * a failure to start, step or stop becomes `onFailure`'s answer. Ending it
- * early (`return`, a `break` in `for await`) ends `source`'s iterator too.
+ * Gives `target` the `next`, `return` and `throw` that `iterator` has. Each
+ * calls `iterator`'s at once, whatever state a step before it is in, so ending
+ * early reaches the source straight away. Its step's value is walked, not
+ * awaited: a promise item stays a promise, and later items still come. A
+ * failure, the source's or the walk's, becomes `onFailure`'s answer.
  */
-async function* guardIterator(
-	source: AsyncIterable<unknown>,
-	session: Session,
-): AsyncGenerator<unknown, unknown> {
-	const iterator = await attempt(() => source[Symbol.asyncIterator](), session);
-	// Whether `iterator` is left suspended at an item, and so needs its `return` if this one ends.
-	let open = false;
-	try {
-		for (;;) {
-			open = false;
-			const step = await attempt(async () => {
-				const next = await iterator.next();
-				return { done: next.done === true, value: walk(next.value, session) };
-			}, session);
-			if (step.done) return step.value;
-			open = true;
-			yield step.value;
-		}
-	} finally {
-		if (open) await attempt(async () => iterator.return?.(), session);
+function guardSteps(target: object, iterator: AsyncIterator<unknown>, session: Session): object {
+	for (const name of ["next", "return", "throw"] as const) {
+		if (name !== "next" && typeof iterator[name] !== "function") continue;
+		hide(target, name, async (...args: unknown[]) => {
+			try {
+				const method = iterator[name] as (...args: unknown[]) => unknown;
+				const step = (await method.apply(iterator, args)) as IteratorResult<unknown>;
+				return { done: step.done === true, value: walk(step.value, session) };
+			} catch (failure) {
+				throw session.onFailure(failure);
+			}
+		});
 	}
+	return target;
 }
 
-/** What `run` gives, awaited; its failure, thrown or rejected, becomes `onFailure`'s answer. */
-async function attempt<T>(run: () => T | PromiseLike<T>, session: Session): Promise<T> {
-	try {
-		return await run();
-	} catch (failure) {
-		throw session.onFailure(failure);
-	}
+/** Defines `key` on `target` not enumerable, so seroval's `Object.entries` does not send it. */
+function hide(target: object, key: PropertyKey, value: unknown): void {
+	Object.defineProperty(target, key, {
+		value,
+		writable: true,
+		configurable: true,
+		enumerable: false,
+	});
 }
 
 /**

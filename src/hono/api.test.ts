@@ -1,5 +1,6 @@
 import { bearerAuth } from "hono/bearer-auth";
 import { HTTPException } from "hono/http-exception";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { vi } from "vitest";
 import { AppError } from "@/core/errors";
 import { apiHono } from "./api";
@@ -15,6 +16,10 @@ describe("apiHono global error handler", () => {
 		});
 		apiHono.get("/test/http-exception", () => {
 			throw new HTTPException(403, { message: "forbidden" });
+		});
+		apiHono.get("/test/http-exception/:status", (c) => {
+			const status = Number(c.req.param("status")) as ContentfulStatusCode;
+			throw new HTTPException(status, { message: "m" });
 		});
 		const guarded = createHono(bearerAuth({ token: "secret" }));
 		guarded.get("/ping", (c) => c.json({ ok: true }));
@@ -39,6 +44,32 @@ describe("apiHono global error handler", () => {
 		expect(res.status).toBe(403);
 		expect(await res.json()).toEqual({
 			error: "forbidden",
+			code: "FORBIDDEN",
+			requestId: res.headers.get("x-request-id"),
+		});
+	});
+
+	// The contract's status table (#44, point 2), with the bounds of its two ranges.
+	it.each([
+		[400, "VALIDATION"],
+		[401, "UNAUTHORIZED"],
+		[403, "FORBIDDEN"],
+		[404, "NOT_FOUND"],
+		[409, "CONFLICT"],
+		[429, "RATE_LIMITED"],
+		[405, "BAD_REQUEST"],
+		[402, "BAD_REQUEST"],
+		[499, "BAD_REQUEST"],
+		[503, "INTERNAL"],
+		[500, "INTERNAL"],
+		[599, "INTERNAL"],
+	] as const)("answers an HTTPException(%i) with code %s", async (status, code) => {
+		const res = await apiHono.request(`/api/test/http-exception/${status}`);
+
+		expect(res.status).toBe(status);
+		expect(await res.json()).toEqual({
+			error: "m",
+			code,
 			requestId: res.headers.get("x-request-id"),
 		});
 	});
@@ -52,6 +83,7 @@ describe("apiHono global error handler", () => {
 		expect(res.headers.get("www-authenticate")).toContain("Bearer");
 		expect(await res.json()).toEqual({
 			error: "Unauthorized",
+			code: "UNAUTHORIZED",
 			requestId: res.headers.get("x-request-id"),
 		});
 	});

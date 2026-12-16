@@ -150,6 +150,9 @@ describe("apiHono global error handler", () => {
 		apiHono.get("/test/boom", () => {
 			throw new Error("internal db secret leaked here");
 		});
+		apiHono.all("/test/boom-any", () => {
+			throw new Error("any method");
+		});
 		apiHono.get("/test/http-exception", () => {
 			throw new HTTPException(403, { message: "forbidden" });
 		});
@@ -289,23 +292,56 @@ describe("apiHono global error handler", () => {
 	});
 
 	it("emits a structured JSON log line carrying the request id on unexpected error", async () => {
-		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-		try {
-			const res = await apiHono.request("/api/test/boom");
+		const { res, logs } = await requestLogged("/api/test/boom", { method: "GET" });
 
-			expect(errorSpy).toHaveBeenCalledTimes(1);
-			const logged = errorSpy.mock.calls[0]?.[0];
-			expect(typeof logged).toBe("string");
-			const parsed = JSON.parse(logged as string) as Record<string, unknown>;
-			expect(parsed.message).toBe("unhandled error");
-			expect(parsed.error).toBe("internal db secret leaked here");
-			expect(parsed.path).toBe("/api/test/boom");
-			expect(parsed.requestId).toBe(res.headers.get("x-request-id"));
-		} finally {
-			errorSpy.mockRestore();
-		}
+		expect(parseRecord(logs)).toEqual({
+			message: "unhandled_error",
+			requestId: res.headers.get("x-request-id"),
+			method: "GET",
+			route: "/api/test/boom",
+			error: {
+				name: "Error",
+				message: "internal db secret leaked here",
+				stack: expect.stringContaining("internal db secret leaked here"),
+			},
+		});
+	});
+
+	it("records the request's own method", async () => {
+		const { res, logs } = await requestLogged("/api/test/boom-any", { method: "DELETE" });
+
+		expect(res.status).toBe(500);
+		expect(parseRecord(logs).method).toBe("DELETE");
 	});
 });
+
+interface LoggedCall {
+	args: unknown[];
+}
+
+/** Sends a request with `console.error` captured, so a test reads what the Worker logged. */
+async function requestLogged(
+	path: string,
+	init: RequestInit,
+	env?: Record<string, unknown>,
+): Promise<{ res: Response; logs: LoggedCall[] }> {
+	const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+	try {
+		const res = await apiHono.request(path, init, env);
+		return { res, logs: errorSpy.mock.calls.map((args) => ({ args })) };
+	} finally {
+		errorSpy.mockRestore();
+	}
+}
+
+/** The one record logged, parsed; fails unless `console.error` got exactly one call with one string. */
+function parseRecord(logs: LoggedCall[]): Record<string, unknown> {
+	expect(logs).toHaveLength(1);
+	const args = logs[0]?.args ?? [];
+	expect(args).toHaveLength(1);
+	expect(typeof args[0]).toBe("string");
+	return JSON.parse(args[0] as string) as Record<string, unknown>;
+}
 
 describe("apiHono request id", () => {
 	it("sends an X-Request-Id on successful responses too", async () => {

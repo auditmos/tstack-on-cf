@@ -1,7 +1,9 @@
 import type { ErrorHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
+import { routePath } from "hono/route";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { AppError, type ErrorCode } from "@/core/errors";
+import { logUnhandledError } from "@/core/unhandled-error";
 
 /** Headers of a prepared response that describe its old body, not the JSON one sent instead. */
 const BODY_HEADERS = new Set(["content-type", "content-length"]);
@@ -96,14 +98,7 @@ export const onErrorHandler: ErrorHandler<{ Bindings: Env }> = async (err, c) =>
 		return c.json(await httpExceptionBody(err, prepared, requestId), err.status);
 	}
 
-	// biome-ignore lint/suspicious/noConsole: structured log for unhandled errors surfaces in Workers tail
-	console.error(
-		JSON.stringify({
-			message: "unhandled error",
-			error: err.message,
-			path: c.req.path,
-			requestId,
-		}),
-	);
+	// `-1` is the endpoint's pattern even when a `*` middleware threw.
+	logUnhandledError(err, { requestId, method: c.req.method, route: routePath(c, -1) }, c.env);
 	return c.json({ error: "Internal server error", code: "INTERNAL", requestId }, 500);
 };

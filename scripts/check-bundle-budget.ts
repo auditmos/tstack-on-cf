@@ -53,11 +53,14 @@ async function main() {
 	const manifest: Manifest = JSON.parse(
 		readFileSync(join(clientDir, ".vite/manifest.json"), "utf8"),
 	);
-	const startFiles = readdirSync(serverAssets).filter((file) =>
+	const [startFile, ...extraStartFiles] = readdirSync(serverAssets).filter((file) =>
 		/^_tanstack-start-manifest_v-.*\.js$/.test(file),
 	);
-	assert(startFiles.length === 1, "Expected one TanStack Start manifest. Run pnpm build first.");
-	const start = await import(pathToFileURL(join(serverAssets, startFiles[0])).href);
+	assert(
+		startFile && extraStartFiles.length === 0,
+		"Expected one TanStack Start manifest. Run pnpm build first.",
+	);
+	const start = await import(pathToFileURL(join(serverAssets, startFile)).href);
 	const routes: StartRoutes = start.tsrStartManifest().routes;
 	const shell = startupAssets(manifest, routes, ROOT);
 	const sizes = new Map<string, number>();

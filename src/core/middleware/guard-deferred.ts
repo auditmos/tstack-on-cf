@@ -1,0 +1,214 @@
+/**
+ * `value` with each thenable in it replaced by a wrapper that delivers the
+ * same value, but a failure as what `onFailure` returns for it.
+ *
+ * The walk follows arrays, plain objects (prototype `Object.prototype` or
+ * `null`), `Map` values and `Set` members, to any depth and through cycles,
+ * and what a wrapper resolves; anything else (a class instance, a `Map` key)
+ * is left as it is. A container on the way to a wrapper is copied, never
+ * changed, so `value` comes back as the same object when there is nothing to
+ * wrap. One source gets one wrapper, however often it is reached, so it fails
+ * once. A rejected source is handled even when nothing awaits its wrapper.
+ * `onFailure` is never called before `guardDeferred` returns.
+ */
+export function guardDeferred(value: unknown, onFailure: (failure: unknown) => unknown): unknown {
+	return walk(value, { onFailure, wrappers: new WeakMap() });
+}
+
+interface Session {
+	onFailure: (failure: unknown) => unknown;
+	/** The wrapper made for each source, so a source reached twice fails once. */
+	wrappers: WeakMap<object, unknown>;
+}
+
+type ContainerKind = "array" | "object" | "map" | "set";
+
+interface Container {
+	kind: ContainerKind;
+	/** Key and value of each slot the walk follows, in order; a `Set` member is both. */
+	entries: [key: unknown, value: unknown][];
+}
+
+type SourceKind = "thenable";
+
+/** The containers reached from a root: each one's slots, the sources they hold, who holds whom. */
+interface Scan {
+	containers: Map<object, Container>;
+	sources: Map<object, SourceKind>;
+	/** The containers holding each container reached. */
+	holders: Map<object, object[]>;
+	/** The containers that hold a source themselves. */
+	holding: object[];
+}
+
+function walk(value: unknown, session: Session): unknown {
+	if (!isObject(value)) return value;
+	const kind = sourceKind(value);
+	if (kind !== undefined) return wrap(value, kind, session);
+	if (containerKind(value) === undefined) return value;
+	const found = scan(value);
+	const changed = leadingToSources(found);
+	if (!changed.has(value)) return value;
+
+	const copies = new Map<object, object>();
+	for (const original of changed) copies.set(original, emptyCopy(original));
+	const replace = (slot: unknown): unknown => {
+		if (!isObject(slot)) return slot;
+		const copy = copies.get(slot);
+		if (copy !== undefined) return copy;
+		const source = found.sources.get(slot);
+		return source === undefined ? slot : wrap(slot, source, session);
+	};
+	for (const [original, copy] of copies) {
+		const container = found.containers.get(original);
+		if (container === undefined) continue;
+		for (const [key, slot] of container.entries) put(copy, container.kind, key, replace(slot));
+	}
+	return copies.get(value);
+}
+
+/** Every container reachable from `root` through the slots the walk follows, each read once. */
+function scan(root: object): Scan {
+	const found: Scan = {
+		containers: new Map(),
+		sources: new Map(),
+		holders: new Map(),
+		holding: [],
+	};
+	const todo: object[] = [root];
+	for (let current = todo.pop(); current !== undefined; current = todo.pop()) {
+		const kind = containerKind(current);
+		if (kind === undefined || found.containers.has(current)) continue;
+		const entries = entriesOf(current, kind);
+		found.containers.set(current, { kind, entries });
+		for (const [, slot] of entries) {
+			if (isObject(slot)) todo.push(...follow(slot, current, found));
+		}
+	}
+	return found;
+}
+
+/** Records `slot`, held by `holder`; gives it back when it is a container to read next. */
+function follow(slot: object, holder: object, found: Scan): object[] {
+	const kind = sourceKind(slot);
+	if (kind !== undefined) {
+		found.sources.set(slot, kind);
+		found.holding.push(holder);
+		return [];
+	}
+	if (containerKind(slot) === undefined) return [];
+	found.holders.set(slot, [...(found.holders.get(slot) ?? []), holder]);
+	return [slot];
+}
+
+/** The containers a source can be reached from: those that hold one, and all that hold those. */
+function leadingToSources({ holders, holding }: Scan): Set<object> {
+	const changed = new Set(holding);
+	const rising = [...changed];
+	for (let current = rising.pop(); current !== undefined; current = rising.pop()) {
+		for (const holder of holders.get(current) ?? []) {
+			if (changed.has(holder)) continue;
+			changed.add(holder);
+			rising.push(holder);
+		}
+	}
+	return changed;
+}
+
+function isObject(value: unknown): value is object {
+	return (typeof value === "object" && value !== null) || typeof value === "function";
+}
+
+function sourceKind(value: object): SourceKind | undefined {
+	if (typeof (value as { then?: unknown }).then === "function") return "thenable";
+	return undefined;
+}
+
+function containerKind(value: object): ContainerKind | undefined {
+	if (Array.isArray(value)) return "array";
+	const prototype = Object.getPrototypeOf(value);
+	if (prototype === Object.prototype || prototype === null) return "object";
+	if (prototype === Map.prototype) return "map";
+	if (prototype === Set.prototype) return "set";
+	return undefined;
+}
+
+function entriesOf(container: object, kind: ContainerKind): Container["entries"] {
+	switch (kind) {
+		case "array": {
+			const array = container as unknown[];
+			const entries: Container["entries"] = [];
+			for (let index = 0; index < array.length; index++) {
+				if (index in array) entries.push([index, array[index]]);
+			}
+			return entries;
+		}
+		case "object":
+			return Object.entries(container);
+		case "map":
+			return [...(container as Map<unknown, unknown>)];
+		case "set":
+			return [...(container as Set<unknown>)].map((member) => [member, member]);
+	}
+}
+
+function emptyCopy(original: object): object {
+	if (Array.isArray(original)) {
+		const copy: unknown[] = [];
+		copy.length = original.length;
+		return copy;
+	}
+	if (original instanceof Map) return new Map();
+	if (original instanceof Set) return new Set();
+	return Object.create(Object.getPrototypeOf(original));
+}
+
+function put(copy: object, kind: ContainerKind, key: unknown, value: unknown): void {
+	switch (kind) {
+		case "array":
+			(copy as unknown[])[key as number] = value;
+			return;
+		case "map":
+			(copy as Map<unknown, unknown>).set(key, value);
+			return;
+		case "set":
+			(copy as Set<unknown>).add(value);
+			return;
+		case "object":
+			// Defined, not assigned, so a key such as `__proto__` stays an own property.
+			Object.defineProperty(copy, key as string, {
+				value,
+				enumerable: true,
+				writable: true,
+				configurable: true,
+			});
+	}
+}
+
+function wrap(source: object, kind: SourceKind, session: Session): unknown {
+	const known = session.wrappers.get(source);
+	if (known !== undefined) return known;
+	const wrapper =
+		kind === "thenable" ? guardThenable(source as PromiseLike<unknown>, session) : source;
+	session.wrappers.set(source, wrapper);
+	return wrapper;
+}
+
+/**
+ * Settles like `source`, with its value walked and its failure replaced. It
+ * awaits `source` at once, so a failure is handled even when nothing awaits
+ * the wrapper; the wrapper's own rejection is marked handled for that case.
+ */
+function guardThenable(source: PromiseLike<unknown>, session: Session): Promise<unknown> {
+	const guarded = (async () => {
+		let value: unknown;
+		try {
+			value = await source;
+		} catch (failure) {
+			throw session.onFailure(failure);
+		}
+		return walk(value, session);
+	})();
+	guarded.catch(() => undefined);
+	return guarded;
+}

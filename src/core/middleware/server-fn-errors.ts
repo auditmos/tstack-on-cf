@@ -4,6 +4,7 @@ import { createMiddleware } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
 import { AppError, type ErrorCode } from "@/core/errors";
 import { logUnhandledError } from "@/core/unhandled-error";
+import { guardDeferred } from "./guard-deferred";
 
 /**
  * The one error boundary of every server function, registered in `src/start.tsx`
@@ -15,6 +16,9 @@ import { logUnhandledError } from "@/core/unhandled-error";
  * - anything else, a thrown `null`, `""`, `0` or `false` included → logged once
  *   by `logUnhandledError`, then replaced by a 500 `INTERNAL` `AppError`, so its
  *   message (SQL, credentials) never leaves the Worker
+ *
+ * A failure the handler's value delivers after it returned (a promise that
+ * rejects, `undefined` included) is handled the same way (`guardResult`).
  *
  * `requestId` is the request's `cf-ray`, else a UUID drawn once per request:
  * the same value in the log record and on the error the client gets, also when
@@ -28,12 +32,34 @@ export const serverFnErrors = createMiddleware({ type: "function" }).server(
 		try {
 			result = await next();
 		} catch (error) {
-			throw forClient(error, where);
+			throw forClient(error, where, currentRequestId);
 		}
-		if (threwFalsy(result)) throw forClient(result.error, where);
-		return result;
+		if (threwFalsy(result)) throw forClient(result.error, where, currentRequestId);
+		return guardResult(result, where);
 	},
 );
+
+/**
+ * `result` with its `result`, the handler's value, guarded by `guardDeferred`:
+ * a failure it delivers later goes through `forClient` like a throw. The
+ * request may be over by then, so its id is read now, when there is something
+ * to guard; `guardDeferred` never reports a failure before it returns.
+ */
+function guardResult<T extends object>(result: T, where: Where): T {
+	// Start's types leave it out, but the handler's value is the context's `result`.
+	const value = (result as { result?: unknown }).result;
+	let requestId = "";
+	const guarded = guardDeferred(value, (failure) => forClient(failure, where, () => requestId));
+	if (guarded === value) return result;
+	requestId = currentRequestId();
+	return { ...result, result: guarded };
+}
+
+/** The server function a record is about: its HTTP method and `serverFn:<name>`. */
+interface Where {
+	method: string;
+	route: string;
+}
 
 /**
  * Start's chain rethrows only a truthy error (`if (result.error) throw`), so a
@@ -64,10 +90,14 @@ function currentRequestId(): string {
 	return id;
 }
 
-/** What the client gets for `error`, thrown inside the server function at `where`; logs it when unexpected. */
-function forClient(error: unknown, where: { method: string; route: string }): unknown {
+/**
+ * What the client gets for `error`, thrown inside the server function at
+ * `where` or delivered by its result, under the request id `requestOf` gives;
+ * logs it when unexpected.
+ */
+function forClient(error: unknown, where: Where, requestOf: () => string): unknown {
 	if (isRedirect(error) || isNotFound(error) || error instanceof Response) return error;
-	const requestId = currentRequestId();
+	const requestId = requestOf();
 	if (error instanceof AppError) {
 		error.requestId = requestId;
 		return error;

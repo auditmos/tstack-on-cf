@@ -76,9 +76,17 @@ this repository:
     function's HTTP method and its `route` is `serverFn:<name>`, the name Start's
     compiler gives the function (`serverFn:listClients`), or `serverFn:unknown`.
     The secrets to redact come from `env` of `cloudflare:workers`.
+  - A thrown `null`, `""`, `0`, `false` or `NaN` counts as thrown too. Start's
+    chain rethrows only a truthy error, so these come back as the result's
+    `error` instead, and the boundary reads them there. A thrown `undefined`
+    cannot be told from a function that returns nothing, so it stays a success.
   - `requestId` is the request's `cf-ray`, else a UUID, like the API's
     generator; a browser calling a server function sends no `X-Request-Id`, so
-    none is read. The same value is in the log record and on the error.
+    none is read. It is drawn once per request, in a `WeakMap` keyed by Start's
+    current `Request`, so a server function calling another gets the same id
+    from every boundary it passes, and the client's error carries the id of the
+    one record. An `AppError` instance thrown in several requests (a module
+    constant) gets each request's own id.
 - `appErrorAdapter`, registered in `src/start.tsx` as a serialization adapter,
   sends an `AppError`'s `message`, `code`, `status`, `field` and `requestId` to
   the browser, which gets an `AppError` back. Without it, Start's
@@ -90,9 +98,13 @@ this repository:
 - Server functions throw `AppError` for an expected failure and need no
   `try`/`catch` of their own. They validate input with `parseRequest`, typing
   the parameter as the schema's input so a caller's `data` stays checked:
-  `.validator((input: z.input<typeof Schema>) => parseRequest(Schema, input))`
-  (`validateExampleInput` in `src/core/functions/example-functions.ts`). Bad
-  input is then a 400 `VALIDATION` `AppError` with its `field`.
+  `.validator((input: z.input<typeof Schema>) => parseRequest(Schema, input))`.
+  Bad input is then a 400 `VALIDATION` `AppError` with its `field`. A validator
+  that is named, to be tested, lives in a module of its own, never exported from
+  the server-function file: Start's compiler drops what `.validator()` is given
+  from the client bundle, but an export of that file stays and ships Zod to the
+  browser, which put `/` over `pnpm budget`. The model is `validateExampleInput`
+  in `src/core/functions/example-input.ts`, used by `example-functions.ts`.
 - `ErrorCode` (`src/core/errors.ts`) holds the contract's eight core codes:
   `VALIDATION`, `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`,
   `CONFLICT`, `RATE_LIMITED`, `INTERNAL`. `toApiError` keeps those and drops
@@ -170,6 +182,10 @@ reported anything. `src/error-classes.test.ts` was the only real enforcement of
 - **Server functions return `Result<T>`** instead of throwing across the
   boundary. Kept as the fallback only, should Start stop putting app adapters
   ahead of `ShallowErrorPlugin`: it changes every server function's signature.
+- **Keep a `requestId` an `AppError` already has**, so an outer server
+  function's boundary does not replace the inner one's. Rejected. An `AppError`
+  kept in a module constant would carry the first request's id forever. One id
+  per request, read by every boundary, needs no such exception.
 - **Start's `.validator(Schema)`.** Rejected. A failed Zod schema throws a plain
   `Error` whose message is the JSON of every issue, which the boundary has to
   treat as unexpected: a logged 500 for a user's typo.

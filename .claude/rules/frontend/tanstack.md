@@ -15,6 +15,7 @@ paths:
 `createServerFn` in `src/core/functions/`. Middleware attaches with `.middleware([...])` (`example-functions.ts`).
 
 - **Validate with `parseRequest`** (`@/hono/validation`) inside `.validator()` (`.inputValidator()` is deprecated), typing the parameter as the schema's input so callers' `data` stays type-checked. Bad input then throws a 400 `VALIDATION` `AppError` with its `field`. Never `.validator(Schema)`: it throws a plain `Error` holding every issue as JSON, which the boundary logs and turns into a 500.
+- **Never export a validator (or anything but server functions) from a server-function file.** Start's compiler drops what `.validator()` is given from the client bundle, but an export of the file stays and ships Zod and `parseRequest` to the browser (`pnpm budget` fails). A validator you name, to test it, goes in a module of its own: `validateExampleInput` in `example-input.ts`, used by `example-functions.ts`.
 - **Throw `AppError` for an expected failure** (not found, conflict); the client gets it as an `AppError` with `code`, `status`, `field` and `requestId`.
 - **No `try`/`catch` of their own.** `serverFnErrors`, registered in `src/start.tsx`, wraps every server function: it passes an `AppError` (with `requestId`), `redirect()`, `notFound()` and a `Response`, and logs anything else once and replaces it with a 500 `INTERNAL` `AppError`. See `docs/decisions/error-handling.md`.
 

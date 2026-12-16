@@ -36,7 +36,8 @@ Add a new class only when none of these fits. Let unexpected errors propagate to
 
 - **What is logged:** anything that is neither an `AppError` nor an `HTTPException`, and an `HTTPException` with status ≥ 500. An `AppError` (any status) and an `HTTPException` below 500 are deliberate answers, not logged. In a server function, `redirect()`, `notFound()` and a `Response` are not logged either.
 - **`route`** is the route pattern, never the URL: `routePath(c, -1)` from `hono/route` in the API (not the deprecated `c.req.routePath`); `serverFn:<name>` in a server function (`serverFn:unknown` without a name).
-- **`requestId`** in a server function is the request's `cf-ray`, else a UUID; the error the client gets carries the same one.
+- **`requestId`** in a server function is the request's `cf-ray`, else a UUID drawn once per request, so a server function calling another logs and returns one id; the error the client gets carries the same one.
+- **A thrown falsy value** (`null`, `""`, `0`, `false`, `NaN`) is logged and replaced like any other; Start hands it to the boundary as the chain result's `error`, not as a rejection.
 - **`error`** is `{ name, message, stack }`, always strings, whatever the thrown value's fields hold, and the function never throws. `name` is the class's name when `name` is not a non-empty string or is the inherited `"Error"` (`HTTPException`); `message` is `String(message)`, else the value's tag, else `[unprintable]`; `stack` is kept only when it is a non-empty string; a non-`Error` value is `{ name: "NonError", message }`.
 - **Redaction:** the values of the env's `SECRET_NAMES` that are 8+ characters long become `[redacted]` in `error.name`, `error.message` and `error.stack`. `SECRET_NAMES` must equal `secrets.required` in `wrangler.jsonc`; `src/secrets-contract.test.ts` fails when they differ, so add a new secret to both.
 

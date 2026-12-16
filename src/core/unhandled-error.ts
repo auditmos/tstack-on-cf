@@ -1,3 +1,14 @@
+/**
+ * The Worker's secrets: `secrets.required` in `wrangler.jsonc`, which
+ * `src/secrets-contract.test.ts` keeps this list equal to. No caller passes a
+ * secret into an error, but a driver can echo the credentials it was given
+ * inside its message (a Neon connection error does), and that message is logged.
+ */
+export const SECRET_NAMES = ["DATABASE_HOST", "DATABASE_USERNAME", "DATABASE_PASSWORD"] as const;
+
+/** Shorter values match too much unrelated text (`neon`) to be worth replacing. */
+const MIN_REDACTABLE_LENGTH = 8;
+
 /** Where an unexpected error happened: what the record says besides the error itself. */
 export interface UnhandledErrorContext {
 	requestId: string;
@@ -12,31 +23,52 @@ interface ErrorRecord {
 	stack?: string;
 }
 
-function describeError(error: unknown): ErrorRecord {
-	if (!(error instanceof Error)) return { name: "NonError", message: String(error) };
+/** The env's secret values worth redacting, longest first, so a secret containing another is replaced whole. */
+function secretValues(env: unknown): string[] {
+	if (typeof env !== "object" || env === null) return [];
+	const record = env as Record<string, unknown>;
+	const values: string[] = [];
+	for (const name of SECRET_NAMES) {
+		const value = record[name];
+		if (typeof value === "string" && value.length >= MIN_REDACTABLE_LENGTH) values.push(value);
+	}
+	return values.sort((a, b) => b.length - a.length);
+}
+
+function redact(text: string, secrets: string[]): string {
+	let out = text;
+	for (const secret of secrets) out = out.replaceAll(secret, "[redacted]");
+	return out;
+}
+
+/** Redacted before `JSON.stringify`: a secret with a `"` or `\` would no longer match once escaped. */
+function describeError(error: unknown, secrets: string[]): ErrorRecord {
+	if (!(error instanceof Error))
+		return { name: "NonError", message: redact(String(error), secrets) };
 	return {
 		name: error.name,
-		message: error.message,
-		...(error.stack ? { stack: error.stack } : {}),
+		message: redact(error.message, secrets),
+		...(error.stack ? { stack: redact(error.stack, secrets) } : {}),
 	};
 }
 
 /**
  * Writes the one log record of an unexpected error (#44, point 6), once, as a
  * JSON string. It carries the correlation id, the method and the matched route
- * pattern, never the URL, headers or body.
+ * pattern, never the URL, headers or body; the values of the env's
+ * {@link SECRET_NAMES} of 8 or more characters become `[redacted]`.
  */
 export function logUnhandledError(
 	error: unknown,
 	context: UnhandledErrorContext,
-	_env: unknown,
+	env: unknown,
 ): void {
 	const record = {
 		message: "unhandled_error",
 		requestId: context.requestId,
 		method: context.method,
 		route: context.route,
-		error: describeError(error),
+		error: describeError(error, secretValues(env)),
 	};
 	// biome-ignore lint/suspicious/noConsole: this function is the log pipeline
 	console.error(JSON.stringify(record));

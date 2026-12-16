@@ -161,6 +161,9 @@ describe("apiHono global error handler", () => {
 		});
 		guardedBoom.get("/:id", (c) => c.json({ ok: true }));
 		apiHono.route("/test/guarded", guardedBoom);
+		apiHono.get("/test/leak", () => {
+			throw new Error("connect as neon with s3cr3t-pass-123 failed");
+		});
 		apiHono.get("/test/http-exception", () => {
 			throw new HTTPException(403, { message: "forbidden" });
 		});
@@ -336,6 +339,31 @@ describe("apiHono global error handler", () => {
 		const { logs } = await requestLogged("/api/test/guarded/abc", { method: "GET" });
 
 		expect(parseRecord(logs).route).toBe("/api/test/guarded/:id");
+	});
+
+	it("redacts a secret's value from the logged message and stack", async () => {
+		const secret = "s3cr3t-pass-123";
+		const { logs } = await requestLogged(
+			"/api/test/leak",
+			{ method: "GET" },
+			{ DATABASE_PASSWORD: secret },
+		);
+
+		const error = parseRecord(logs).error as { message: string; stack: string };
+		expect(error.message).toBe("connect as neon with [redacted] failed");
+		expect(error.stack).toContain("connect as neon with [redacted] failed");
+		expect(logs[0]?.args[0]).not.toContain(secret);
+	});
+
+	it("keeps a secret's value shorter than 8 characters", async () => {
+		const { logs } = await requestLogged(
+			"/api/test/leak",
+			{ method: "GET" },
+			{ DATABASE_USERNAME: "neon", DATABASE_PASSWORD: "s3cr3t-pass-123" },
+		);
+
+		const error = parseRecord(logs).error as { message: string };
+		expect(error.message).toBe("connect as neon with [redacted] failed");
 	});
 });
 

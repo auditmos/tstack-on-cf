@@ -8,49 +8,16 @@ This guide will help you get started.
 - Use TypeScript
 - Follow existing code patterns
 
-## Feature Implementation Workflow (with Claude Code)
+## Working with Claude Code
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│  1. DESIGN                                                  │
-│     User: "I need a feature for X"                          │
-│     → dd-w agent creates design doc in /docs/NNN-*.md       │
-│     → User reviews, iterates if needed                      │
-├─────────────────────────────────────────────────────────────┤
-│  2. IMPLEMENT                                               │
-│     User: "Implement doc NNN"                               │
-│     → dd-i agent reads doc, implements across codebase      │
-│     → Rules auto-apply based on files being edited          │
-├─────────────────────────────────────────────────────────────┤
-│  3. DEPLOY                                                  │
-│     pnpm deploy → ship                                      │
-└─────────────────────────────────────────────────────────────┘
-```
-
-### Claude Code Primitives
-
-| Primitive | Role |
-|-----------|------|
-| `dd-w` | Writes design docs with full project context |
-| `dd-i` | Implements from design docs following all rules |
+| File | Role |
+|------|------|
+| `AGENTS.md` | Project-wide context (`.claude/CLAUDE.md` is a symlink to it) |
 | `.claude/rules/*` | Auto-load per file path, enforce patterns |
-| `AGENTS.md` | Project-wide context |
+| `docs/` | Business requirements and design docs |
+| `docs/decisions/` | Standing decisions — read before re-litigating one |
 
-### Example
-
-```bash
-# 1. Design
-"Create a design doc for adding a /api/notifications endpoint"
-
-# 2. Review & iterate
-"Add SSE streaming to the design"
-
-# 3. Implement
-"Implement doc 003"
-
-# 4. Deploy
-pnpm deploy
-```
+Deploy with `pnpm run deploy` (bare `pnpm deploy` is pnpm's own command).
 
 ## Pull Requests
 

@@ -6,7 +6,9 @@ import { startInstance } from "./start";
 
 // Server-only modules `serverFnErrors` imports; neither resolves in Node.
 vi.mock("cloudflare:workers", () => ({ env: {} }));
-vi.mock("@tanstack/react-start/server", () => ({ getRequestHeader: () => undefined }));
+vi.mock("@tanstack/react-start/server", () => ({
+	getRequest: () => new Request("https://app.test/"),
+}));
 
 describe("startInstance", () => {
 	it("registers the server-function error boundary and the AppError adapter, keeping defaultSsr", async () => {

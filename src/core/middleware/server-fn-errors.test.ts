@@ -11,13 +11,18 @@ const DATABASE_PASSWORD = "s3cr3t-pass-123";
 const CF_RAY = "8f1c2a3b4d5e6f70-WAW";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
-const headers = vi.hoisted(() => ({ values: {} as Record<string, string> }));
+/** The request Start is serving; `getRequest()` returns it, as Start's request context would. */
+const serving = vi.hoisted(() => ({ request: new Request("https://app.test/") }));
 
 // Server-only modules the middleware reads; neither resolves in Node.
 vi.mock("cloudflare:workers", () => ({ env: { DATABASE_PASSWORD: "s3cr3t-pass-123" } }));
-vi.mock("@tanstack/react-start/server", () => ({
-	getRequestHeader: (name: string) => headers.values[name.toLowerCase()],
-}));
+vi.mock("@tanstack/react-start/server", () => ({ getRequest: () => serving.request }));
+
+/** Starts a new request to a server function, with `cfRay` as its `cf-ray` header, or none. */
+function startRequest(cfRay: string | null): void {
+	const headers: Record<string, string> = cfRay === null ? {} : { "cf-ray": cfRay };
+	serving.request = new Request("https://app.test/_serverFn/fn-id", { headers });
+}
 
 type ServerOptions = Parameters<NonNullable<typeof serverFnErrors.options.server>>[0];
 
@@ -67,7 +72,7 @@ function chainThrowing(value: unknown): () => Promise<unknown> {
 let errorSpy: MockInstance<typeof console.error>;
 
 beforeEach(() => {
-	headers.values = { "cf-ray": CF_RAY };
+	startRequest(CF_RAY);
 	errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
@@ -154,21 +159,92 @@ describe("serverFnErrors", () => {
 		expect(loggedRecord().route).toBe("serverFn:unknown");
 	});
 
-	it("without a cf-ray header uses one UUID for the thrown error and the record", async () => {
-		headers.values = {};
-		const thrown = (await thrownBy(chainThrowing(new Error("boom")))) as AppError;
-		expect(thrown.requestId).toMatch(UUID);
-		expect(loggedRecord().requestId).toBe(thrown.requestId);
-	});
+	/**
+	 * `next` for a server function that calls `depth` others in turn, in the
+	 * same request: each inner one has its own boundary, and its error reaches
+	 * the caller's chain as a rejection, as Start's fetcher throws `result.error`.
+	 */
+	function calling(depth: number, innermost: () => Promise<unknown>): () => Promise<unknown> {
+		let call = innermost;
+		for (let level = depth; level > 0; level--) {
+			const inner = call;
+			call = () => runBoundary(inner, `inner${level}`);
+		}
+		return call;
+	}
 
-	it("without a cf-ray header gives a passing AppError a UUID too", async () => {
-		headers.values = {};
-		const thrown = (await thrownBy(
-			chainThrowing(new AppError("Not found", "NOT_FOUND", 404)),
-		)) as AppError;
-		expect(thrown.requestId).toMatch(UUID);
-		expect(errorSpy).not.toHaveBeenCalled();
-	});
+	/** The id any other boundary gives in the current request. */
+	async function idOfThisRequest(): Promise<string | undefined> {
+		errorSpy.mockClear();
+		const probe = (await thrownBy(chainThrowing(new Error("probe")))) as AppError;
+		return probe.requestId;
+	}
+
+	// One id per request, the same in the record and on the client's error, at
+	// any depth of server functions calling each other (#47, finding 3).
+	it.each([
+		["directly", 0, CF_RAY],
+		["directly", 0, null],
+		["through one outer server function", 1, CF_RAY],
+		["through one outer server function", 1, null],
+		["through two outer server functions", 2, CF_RAY],
+		["through two outer server functions", 2, null],
+	])(
+		"an Error thrown %s (depth %i), cf-ray %s: one record, under the client's id",
+		async (_how, depth, cfRay) => {
+			startRequest(cfRay);
+			const thrown = (await thrownBy(calling(depth, chainThrowing(new Error("boom"))))) as AppError;
+
+			expect(thrown).toBeInstanceOf(AppError);
+			expect(thrown.code).toBe("INTERNAL");
+			const record = loggedRecord();
+			expect(record.route).toBe(depth === 0 ? "serverFn:listClients" : `serverFn:inner${depth}`);
+			expect(record.requestId).toBe(thrown.requestId);
+			if (cfRay === null) expect(thrown.requestId).toMatch(UUID);
+			else expect(thrown.requestId).toBe(cfRay);
+			expect(await idOfThisRequest()).toBe(thrown.requestId);
+		},
+	);
+
+	it.each([
+		["directly", 0, CF_RAY],
+		["directly", 0, null],
+		["through one outer server function", 1, CF_RAY],
+		["through one outer server function", 1, null],
+	])(
+		"an AppError thrown %s (depth %i), cf-ray %s: the request's id, no record",
+		async (_how, depth, cfRay) => {
+			startRequest(cfRay);
+			const appError = new AppError("Not found", "NOT_FOUND", 404);
+			const thrown = await thrownBy(calling(depth, chainThrowing(appError)));
+
+			expect(thrown).toBe(appError);
+			expect(errorSpy).not.toHaveBeenCalled();
+			if (cfRay === null) expect(appError.requestId).toMatch(UUID);
+			else expect(appError.requestId).toBe(cfRay);
+			expect(await idOfThisRequest()).toBe(appError.requestId);
+		},
+	);
+
+	it.each([
+		["with", ["ray-1", "ray-2", "ray-3"]],
+		["without", [null, null, null]],
+	])(
+		"one shared AppError thrown in three requests %s cf-ray gets each request's own id",
+		async (_how, rays) => {
+			const shared = new AppError("Not found", "NOT_FOUND", 404);
+			const ids: (string | undefined)[] = [];
+			for (const cfRay of rays) {
+				startRequest(cfRay);
+				errorSpy.mockClear();
+				await thrownBy(chainThrowing(shared));
+				expect(errorSpy).not.toHaveBeenCalled();
+				ids.push(shared.requestId);
+				expect(shared.requestId).toBe(cfRay ?? (await idOfThisRequest()));
+			}
+			expect(new Set(ids).size).toBe(3);
+		},
+	);
 
 	// Every value JavaScript can throw that is not an AppError, nor Start's
 	// redirect, notFound or Response: truthy ones reach the boundary as a

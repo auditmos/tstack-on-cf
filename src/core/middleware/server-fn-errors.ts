@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { createSerializationAdapter, isNotFound, isRedirect } from "@tanstack/react-router";
 import { createMiddleware } from "@tanstack/react-start";
-import { getRequestHeader } from "@tanstack/react-start/server";
+import { getRequest } from "@tanstack/react-start/server";
 import { AppError, type ErrorCode } from "@/core/errors";
 import { logUnhandledError } from "@/core/unhandled-error";
 
@@ -12,11 +12,13 @@ import { logUnhandledError } from "@/core/unhandled-error";
  *
  * - `AppError` → rethrown with `requestId` set, not logged
  * - `redirect()`, `notFound()`, a `Response` → rethrown unchanged for Start to handle
- * - anything else → logged once by `logUnhandledError`, then replaced by a
- *   500 `INTERNAL` `AppError`, so its message (SQL, credentials) never leaves the Worker
+ * - anything else, a thrown `null`, `""`, `0` or `false` included → logged once
+ *   by `logUnhandledError`, then replaced by a 500 `INTERNAL` `AppError`, so its
+ *   message (SQL, credentials) never leaves the Worker
  *
- * `requestId` is the request's `cf-ray`, else a UUID: the same value in the log
- * record and on the error the client gets.
+ * `requestId` is the request's `cf-ray`, else a UUID drawn once per request:
+ * the same value in the log record and on the error the client gets, also when
+ * a server function calls another.
  */
 export const serverFnErrors = createMiddleware({ type: "function" }).server(
 	async ({ next, method, serverFnMeta }) => {
@@ -44,10 +46,28 @@ function threwFalsy(result: unknown): result is { error: unknown } {
 	);
 }
 
+/**
+ * Each request's id, keyed by the request itself: an entry lives only as long
+ * as its request, and no two requests share one. Every boundary a request
+ * passes through, when a server function calls another, reads the same id, so
+ * the one in the log record is the one on the error the client gets.
+ */
+const requestIds = new WeakMap<Request, string>();
+
+/** The current request's `cf-ray`, else a UUID drawn once for it. */
+function currentRequestId(): string {
+	const request = getRequest();
+	const known = requestIds.get(request);
+	if (known !== undefined) return known;
+	const id = request.headers.get("cf-ray") ?? crypto.randomUUID();
+	requestIds.set(request, id);
+	return id;
+}
+
 /** What the client gets for `error`, thrown inside the server function at `where`; logs it when unexpected. */
 function forClient(error: unknown, where: { method: string; route: string }): unknown {
 	if (isRedirect(error) || isNotFound(error) || error instanceof Response) return error;
-	const requestId = getRequestHeader("cf-ray") ?? crypto.randomUUID();
+	const requestId = currentRequestId();
 	if (error instanceof AppError) {
 		error.requestId = requestId;
 		return error;

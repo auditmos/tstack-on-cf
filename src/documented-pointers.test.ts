@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 const ROOT = resolve(__dirname, "..");
 
 /** Files whose claims a cloner — or an agent — is expected to act on. */
-const DOCUMENTS = ["README.md", "AGENTS.md"] as const;
+const DOCUMENTS = ["README.md", "AGENTS.md", "llms.txt"] as const;
 
 /**
  * Prose only.

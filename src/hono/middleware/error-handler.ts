@@ -120,9 +120,14 @@ async function httpExceptionBody(
  *
  * - `AppError` → `{ error, code, field?, requestId }` with its status
  * - `HTTPException` (Hono's own middleware throws these) → `{ error, code, requestId }`
- *   plus a prepared JSON body's other fields, with its status, keeping its
- *   prepared response's headers, e.g. a 401's `WWW-Authenticate`; logged when
- *   its status is 500 or more
+ *   plus a prepared JSON body's other fields, with its status; logged when its
+ *   status is 500 or more. Its prepared response's headers are added to those
+ *   already set: every `Set-Cookie` is kept beside the context's, `Vary` values
+ *   are merged, `X-Request-Id` and the old body's headers (`Content-Type`,
+ *   `Content-Length`, `Content-Encoding`, `Content-Language`, `Content-Location`,
+ *   `Content-Disposition`, `Content-Range`, `Transfer-Encoding`, `ETag`,
+ *   `Last-Modified`) are ignored, and any other header (a 401's
+ *   `WWW-Authenticate`, a 429's `Retry-After`) replaces one of the same name
  * - anything else → logged, then a generic 500 `{ error, code: "INTERNAL", requestId }`
  *   whose message never leaves the Worker
  *

@@ -16,9 +16,17 @@ this repository:
   [#44](https://github.com/auditmos/tstack-on-cf/issues/44) (points 1 and 2):
   - an `AppError` becomes `{ error, code, field?, requestId }` with its status;
   - Hono's `HTTPException` becomes `{ error, code, requestId }` with its status
-    and its prepared response's headers (except `content-type` and
-    `content-length`). A prepared JSON object body's other fields are kept as
-    sent (e.g. `retryAfter`). `error` is the prepared JSON body's `error` if it
+    and its prepared response's headers, added to those already set (#54):
+    every `Set-Cookie` is kept beside the cookies set on the context; `Vary`
+    values are merged into the `Vary` already set, each once whatever its case;
+    `X-Request-Id` is ignored, so this request's id stays; the headers of the
+    old body (`Content-Type`, `Content-Length`, `Content-Encoding`,
+    `Content-Language`, `Content-Location`, `Content-Disposition`,
+    `Content-Range`, `Transfer-Encoding`, `ETag`, `Last-Modified`) are ignored,
+    since the answer is a new JSON body; any other header (`WWW-Authenticate`,
+    `Retry-After`) replaces one of the same name. The ignored list is closed.
+    Header names match whatever their case. A prepared JSON object body's
+    other fields are kept as sent (e.g. `retryAfter`). `error` is the prepared JSON body's `error` if it
     is a non-empty string, else the exception's message, else the prepared
     body's text when it is not JSON (`bearerAuth`'s `Unauthorized`), else
     `"Request failed"`. `code` is the prepared JSON body's `code` if it is a

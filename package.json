@@ -75,7 +75,7 @@
 		"zod": "^4.6.5"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.4.4",
+		"@biomejs/biome": "2.6.8",
 		"@cloudflare/vite-plugin": "^1.70.1",
 		"@cloudflare/vitest-plugin": "^1.9.0",
 		"@dotenvx/dotenvx": "^2.31.1",

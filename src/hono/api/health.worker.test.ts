@@ -13,14 +13,13 @@ describe("environment bindings in the Workers runtime", () => {
 		expect(env.CLOUDFLARE_ENV).toBe("dev");
 	});
 
-	it.each([
-		"DATABASE_HOST",
-		"DATABASE_USERNAME",
-		"DATABASE_PASSWORD",
-	] as const)("binds the %s secret", (name) => {
-		expect(typeof env[name]).toBe("string");
-		expect(env[name]).not.toBe("");
-	});
+	it.each(["DATABASE_HOST", "DATABASE_USERNAME", "DATABASE_PASSWORD"] as const)(
+		"binds the %s secret",
+		(name) => {
+			expect(typeof env[name]).toBe("string");
+			expect(env[name]).not.toBe("");
+		},
+	);
 
 	it("carries the binding through a real HTTP request into the handler", async () => {
 		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});

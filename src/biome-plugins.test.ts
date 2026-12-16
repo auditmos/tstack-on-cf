@@ -74,13 +74,12 @@ describe("no-raw-throw plugin", () => {
 });
 
 describe("no-then-chains plugin", () => {
-	it.each([
-		"src/core/probe.ts",
-		"src/core/probe.test.ts",
-		"scripts/probe.ts",
-	])("rejects a .then() chain in %s", (relPath) => {
-		expect(pluginMessages(relPath, THEN_CHAIN)).toEqual([expect.stringMatching(/await/)]);
-	});
+	it.each(["src/core/probe.ts", "src/core/probe.test.ts", "scripts/probe.ts"])(
+		"rejects a .then() chain in %s",
+		(relPath) => {
+			expect(pluginMessages(relPath, THEN_CHAIN)).toEqual([expect.stringMatching(/await/)]);
+		},
+	);
 });
 
 describe("no-middleware-json-response plugin", () => {

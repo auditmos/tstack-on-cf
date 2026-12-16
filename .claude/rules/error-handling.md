@@ -19,7 +19,7 @@ Every error class lives in `src/core/errors.ts`. A bare `Error` gives callers, t
 |-------|--------------|--------------|
 | `AppError` | A known failure the API maps to a response | `onErrorHandler` sends `{ error, code, field?, requestId }` with its status — the message reaches the client |
 | `HTTPException` (Hono's) | A middleware short-circuit; Hono's own middleware (`bearerAuth`, …) throws it | `{ error, requestId }` with its status; its response's headers (e.g. `WWW-Authenticate`) are kept |
-| `ApiError` | A failed fetch on the client, built with `toApiError(res, fallback)` | Keeps the API's status, code and field; falls back to `fallback` when the body is not JSON |
+| `ApiError` | A failed fetch on the client, built with `toApiError(res, fallback)` | Keeps the API's status, code, field and `requestId` (body, else `X-Request-Id` header); falls back to `fallback` when the body is not JSON |
 | `InvariantError` | A state that means the code is wrong (wiring mistake, broken contract) | Not an `AppError`, so it becomes a logged generic 500 and its message never reaches the client |
 
 Add a new class only when none of these fits. Let unexpected errors propagate to `onErrorHandler`: it logs them with `requestId` and answers a generic 500.

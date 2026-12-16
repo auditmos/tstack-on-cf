@@ -64,14 +64,17 @@ function isClientField(value: string | undefined): value is ClientField {
 interface PlacedError {
 	fields: Partial<Record<ClientField, string>>;
 	form: string | null;
+	/** Shown with a whole-form error only: a field error is one the user fixes, not one they report. */
+	requestId: string | null;
 }
 
 /** Where a failed save is shown: under the field the API named, or once for the whole form. */
 function placeError(error: Error | null): PlacedError {
 	if (error instanceof ApiError && isClientField(error.field)) {
-		return { fields: { [error.field]: error.message }, form: null };
+		return { fields: { [error.field]: error.message }, form: null, requestId: null };
 	}
-	return { fields: {}, form: error?.message ?? null };
+	const requestId = error instanceof ApiError ? (error.requestId ?? null) : null;
+	return { fields: {}, form: error?.message ?? null, requestId };
 }
 
 interface FieldProps extends React.ComponentProps<typeof Input> {
@@ -216,6 +219,11 @@ export function ClientsPage() {
 										error={saveError.fields.email}
 									/>
 									{saveError.form && <p className="text-sm text-destructive">{saveError.form}</p>}
+									{saveError.requestId && (
+										<p className="text-xs text-muted-foreground">
+											Reference: <code className="select-all font-mono">{saveError.requestId}</code>
+										</p>
+									)}
 									<Button type="submit" disabled={isMutating} className="w-full">
 										{isMutating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
 										{editingClient ? "Update" : "Create"}

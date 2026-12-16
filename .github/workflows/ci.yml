@@ -74,4 +74,3 @@ jobs:
 
       - name: Check bundle budget
         run: pnpm run budget
-

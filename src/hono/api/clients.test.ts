@@ -174,23 +174,26 @@ describe("clients API domain errors", () => {
 	it.each([
 		["POST", "/api/clients", createClient],
 		["PUT", `/api/clients/${ADA.id}`, updateClient],
-	] as const)("answers a %s with a taken email with 409 on the email field", async (method, path, query) => {
-		vi.mocked(query).mockRejectedValue(uniqueViolation());
+	] as const)(
+		"answers a %s with a taken email with 409 on the email field",
+		async (method, path, query) => {
+			vi.mocked(query).mockRejectedValue(uniqueViolation());
 
-		const res = await send(
-			method,
-			path,
-			JSON.stringify({ name: "Ada", surname: "Lovelace", email: ADA.email }),
-		);
+			const res = await send(
+				method,
+				path,
+				JSON.stringify({ name: "Ada", surname: "Lovelace", email: ADA.email }),
+			);
 
-		expect(res.status).toBe(409);
-		expect(await res.json()).toEqual({
-			error: "Email already exists",
-			code: "CONFLICT",
-			field: "email",
-			requestId: expect.any(String),
-		});
-	});
+			expect(res.status).toBe(409);
+			expect(await res.json()).toEqual({
+				error: "Email already exists",
+				code: "CONFLICT",
+				field: "email",
+				requestId: expect.any(String),
+			});
+		},
+	);
 
 	it("lets any other database failure become the generic 500", async () => {
 		vi.mocked(createClient).mockRejectedValue(new Error("connection reset"));

@@ -30,7 +30,9 @@ export class InvariantError extends Error {
 /**
  * A failed call to this app's API, rebuilt on the client from the JSON body
  * `onErrorHandler` sends, so the UI can branch on status, code, and field
- * rather than on a message string. Build it with `toApiError`.
+ * rather than on a message string. `requestId` is the id the server logged
+ * the request under — what a user quotes in a bug report. Build it with
+ * `toApiError`.
  */
 export class ApiError extends Error {
 	constructor(
@@ -38,6 +40,7 @@ export class ApiError extends Error {
 		public status: number,
 		public code?: ErrorCode,
 		public field?: string,
+		public requestId?: string,
 	) {
 		super(message);
 		this.name = "ApiError";
@@ -83,7 +86,9 @@ function isErrorCode(value: unknown): value is ErrorCode {
 /**
  * Turns a non-OK response into an `ApiError`. The body is read defensively: a
  * gateway answering before the Worker may send HTML or nothing at all, and then
- * `fallback` becomes the message while the real status is kept.
+ * `fallback` becomes the message while the real status is kept. The request id
+ * comes from the body, else from the `X-Request-Id` header, which every
+ * response the Worker's API sends carries, even a plain-text 404.
  */
 export async function toApiError(res: Response, fallback: string): Promise<ApiError> {
 	const body: unknown = await res.json().catch(() => null);
@@ -91,5 +96,9 @@ export async function toApiError(res: Response, fallback: string): Promise<ApiEr
 	const message = typeof fields.error === "string" && fields.error ? fields.error : fallback;
 	const code = isErrorCode(fields.code) ? fields.code : undefined;
 	const field = typeof fields.field === "string" ? fields.field : undefined;
-	return new ApiError(message, res.status, code, field);
+	const requestId =
+		typeof fields.requestId === "string"
+			? fields.requestId
+			: (res.headers.get("X-Request-Id") ?? undefined);
+	return new ApiError(message, res.status, code, field, requestId);
 }

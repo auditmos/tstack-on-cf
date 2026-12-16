@@ -26,7 +26,7 @@ TanStack Start frontend + Hono API backend on Cloudflare Workers.
 - `src/hono/services/` — business logic, returns `Result<T>`
 - `src/hono/middleware/` — Hono middleware, incl. `onErrorHandler`, the one error renderer
 - `src/server.ts` — custom CF Workers entry (routes `/api/*` → Hono, rest → TanStack)
-- `src/integrations/tanstack-query/` — query client setup and providers
+- `src/integrations/tanstack-query/` — query client setup (`src/router.tsx` provides it and wires SSR hydration)
 - Path alias: `@/*` → `src/*`
 
 ## Commands

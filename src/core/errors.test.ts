@@ -45,9 +45,9 @@ describe("isUniqueViolation", () => {
 });
 
 describe("toApiError", () => {
-	it("keeps the message, status, code, and field the API's error handler sent", async () => {
+	it("keeps the message, status, code, field, and request id the API's error handler sent", async () => {
 		const res = Response.json(
-			{ error: "Email already exists", code: "CONFLICT", field: "email" },
+			{ error: "Email already exists", code: "CONFLICT", field: "email", requestId: "req-409" },
 			{ status: 409 },
 		);
 
@@ -59,6 +59,21 @@ describe("toApiError", () => {
 		expect(err.status).toBe(409);
 		expect(err.code).toBe("CONFLICT");
 		expect(err.field).toBe("email");
+		expect(err.requestId).toBe("req-409");
+	});
+
+	// Hono's own 404 for an unknown /api route is plain text, but `requestId()`
+	// has already set the header.
+	it("takes the request id from the X-Request-Id header when the body has none", async () => {
+		const res = new Response("404 Not Found", {
+			status: 404,
+			headers: { "X-Request-Id": "req-404" },
+		});
+
+		const err = await toApiError(res, "Failed to fetch client");
+
+		expect(err.message).toBe("Failed to fetch client");
+		expect(err.requestId).toBe("req-404");
 	});
 
 	// A gateway or the platform can answer before the Worker does, with an HTML
@@ -83,13 +98,17 @@ describe("toApiError", () => {
 	});
 
 	it("drops a code the API never sends, and fields of the wrong type", async () => {
-		const res = Response.json({ error: "Teapot", code: "TEAPOT", field: 42 }, { status: 418 });
+		const res = Response.json(
+			{ error: "Teapot", code: "TEAPOT", field: 42, requestId: 7 },
+			{ status: 418 },
+		);
 
 		const err = await toApiError(res, "Failed");
 
 		expect(err.message).toBe("Teapot");
 		expect(err.code).toBeUndefined();
 		expect(err.field).toBeUndefined();
+		expect(err.requestId).toBeUndefined();
 	});
 });
 

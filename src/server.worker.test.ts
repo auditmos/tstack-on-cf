@@ -14,16 +14,14 @@ describe("Worker entry dispatch", () => {
 	// `/apidocs` and `/apinotmine` are the interesting ones: a prefix check
 	// written as `startsWith("/api")` sends them to the API, and nothing in the
 	// application would ever be reachable again.
-	it.each([
-		"/",
-		"/clients",
-		"/apidocs",
-		"/apinotmine",
-	])("hands %s to the application handler", async (path) => {
-		const res = await SELF.fetch(`https://example.com${path}`);
+	it.each(["/", "/clients", "/apidocs", "/apinotmine"])(
+		"hands %s to the application handler",
+		async (path) => {
+			const res = await SELF.fetch(`https://example.com${path}`);
 
-		expect(res.headers.get("x-handled-by")).toBe("app");
-	});
+			expect(res.headers.get("x-handled-by")).toBe("app");
+		},
+	);
 
 	it("does not answer an unknown /api path from the application", async () => {
 		const res = await SELF.fetch("https://example.com/api/nope");

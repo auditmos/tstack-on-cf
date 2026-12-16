@@ -113,4 +113,33 @@ describe("clients page form errors", () => {
 			expect(screen.getByLabelText(label).getAttribute("aria-invalid")).toBeNull();
 		}
 	});
+
+	// A user cannot fix a 500 themselves; the id is what they quote to whoever
+	// can, and it matches the server's log line.
+	it("shows the request id to quote with a whole-form error", async () => {
+		stubApi(() =>
+			Response.json({ error: "Internal server error", requestId: "req-500" }, { status: 500 }),
+		);
+		renderPage();
+
+		await submitNewClient();
+
+		expect(await screen.findByText("Internal server error")).toBeTruthy();
+		expect(screen.getByText("req-500")).toBeTruthy();
+	});
+
+	it("leaves the request id out of an error shown under a field", async () => {
+		stubApi(() =>
+			Response.json(
+				{ error: "Invalid email format", code: "VALIDATION", field: "email", requestId: "req-400" },
+				{ status: 400 },
+			),
+		);
+		renderPage();
+
+		await submitNewClient();
+
+		expect(await screen.findByText("Invalid email format")).toBeTruthy();
+		expect(screen.queryByText("req-400")).toBeNull();
+	});
 });

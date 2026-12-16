@@ -65,7 +65,8 @@ reported anything. `src/error-classes.test.ts` was the only real enforcement of
   header or the log line.
 - **Drop `ApiError`**, as hono-on-cf's rules say ("don't add an `ApiError`
   class"). Rejected. hono-on-cf's API has no frontend in the same app. Here the
-  React side branches on the API's status, code and field.
+  React side branches on the API's status, code and field, and shows the
+  `requestId` under a whole-form error.
 - **Keep throwing `AppError` from handlers, with no service layer.** Rejected.
   Expected failures would stay invisible in signatures, and rules would keep
   being duplicated per handler, which is how the `PUT` 409 was missed.
@@ -101,8 +102,6 @@ a branch on every call.
     deleted `no-ts-ignore`, `no-as-any` and `no-todo-comments` plugins never
     reported, so nothing that worked was lost. `as any` is still caught, by
     `noExplicitAny`.
-- **`ApiError` does not carry `requestId` yet.** The body has it, but the
-  client drops it when it builds an `ApiError`.
 
 ## Decide differently when
 

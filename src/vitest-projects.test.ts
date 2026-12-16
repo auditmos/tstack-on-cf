@@ -37,12 +37,13 @@ describe("vitest projects", () => {
 		expect(components?.test?.include).toContain("src/**/*.test.tsx");
 	});
 
-	it.each(
-		projects.map((p) => p.test?.name ?? ""),
-	)("excludes route files from the %s project", (name) => {
-		const project = projects.find((p) => p.test?.name === name);
-		expect(project?.test?.exclude).toContain("src/routes/**");
-	});
+	it.each(projects.map((p) => p.test?.name ?? ""))(
+		"excludes route files from the %s project",
+		(name) => {
+			const project = projects.find((p) => p.test?.name === name);
+			expect(project?.test?.exclude).toContain("src/routes/**");
+		},
+	);
 
 	// Worker tests would otherwise be collected twice — once in workerd and once
 	// in Node, where `cloudflare:test` does not resolve. Component tests likewise:

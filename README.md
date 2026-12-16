@@ -485,7 +485,7 @@ export function isUniqueViolation(error: unknown): boolean { /* ... */ }
 - Services in `src/hono/services/` return `Result<T>` for the failures their caller should expect; handlers `unwrap` it, so `onErrorHandler` stays the API's one error renderer.
 - Middleware throws `AppError` or Hono's `HTTPException`; it never returns error JSON.
 - Use `InvariantError` for states that mean the code is wrong — it becomes a logged generic 500, and its message never reaches the client.
-- On the client, turn a failed response into an `ApiError` with `toApiError(res, fallback)`; it keeps the API's status, code and field.
+- On the client, turn a failed response into an `ApiError` with `toApiError(res, fallback)`; it keeps the API's status, code, field and `requestId`. The clients form shows that id as "Reference" under a whole-form error, so a user can quote it.
 - Never throw a bare `Error`: the `no-raw-throw` Biome plugin fails lint on `throw new Error(` anywhere in `src/` outside tests. The `no-then-chains` plugin rejects `.then()` chains in favour of `await`.
 - Check `error.cause.code` (not `error.message`) when inspecting Drizzle errors — the raw Postgres code lives on `cause`. `isUniqueViolation()` is the idiomatic way to detect `23505` conflicts.
 - Unexpected errors propagate to `onErrorHandler`, which logs them with the request's `requestId`.
@@ -536,7 +536,7 @@ function MyComponent() {
 }
 ```
 
-SSR hydration is wired up in `src/integrations/tanstack-query/` — loaders can prefetch into the query cache and it streams down with the HTML.
+SSR hydration is wired up by `setupRouterSsrQueryIntegration` in `src/router.tsx`, which also provides the query client to the app — loaders can prefetch into the query cache and it streams down with the HTML.
 
 ## Routing & UI
 

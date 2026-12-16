@@ -6,6 +6,142 @@ import { AppError } from "@/core/errors";
 import { apiHono } from "./api";
 import { createHono } from "./factory";
 
+interface PreparedCase {
+	name: string;
+	/** Built when the route runs: a prepared response's body can be read once. */
+	exception: () => HTTPException;
+	status: number;
+	/** The expected body, without `requestId`. */
+	body: Record<string, unknown>;
+}
+
+/**
+ * An HTTPException's body (#45): `error` is the prepared JSON body's non-empty
+ * `error`, else `err.message`, else a non-JSON body's non-empty text, else
+ * "Request failed". `code` is the prepared JSON body's non-empty `code`, else
+ * the status's code. A prepared JSON object's other fields are kept.
+ */
+const PREPARED_CASES: PreparedCase[] = [
+	{
+		name: "keeps a prepared JSON body's error, code, and other fields",
+		exception: () =>
+			new HTTPException(429, {
+				res: Response.json(
+					{ error: "slow down", code: "RATE_LIMITED", retryAfter: 60 },
+					{ status: 429 },
+				),
+			}),
+		status: 429,
+		body: { error: "slow down", code: "RATE_LIMITED", retryAfter: 60 },
+	},
+	{
+		name: "a prepared body's own code wins over the status table, even one outside the core codes",
+		exception: () =>
+			new HTTPException(403, {
+				res: Response.json(
+					{ error: "Account not approved", code: "NOT_APPROVED" },
+					{ status: 403 },
+				),
+			}),
+		status: 403,
+		body: { error: "Account not approved", code: "NOT_APPROVED" },
+	},
+	{
+		name: "keeps a prepared body's field as sent",
+		exception: () =>
+			new HTTPException(400, {
+				res: Response.json({ error: "taken", code: "CONFLICT", field: "email" }, { status: 400 }),
+			}),
+		status: 400,
+		body: { error: "taken", code: "CONFLICT", field: "email" },
+	},
+	{
+		name: "a prepared JSON error wins over the exception's message",
+		exception: () =>
+			new HTTPException(429, { message: "m", res: Response.json({ error: "slow down" }) }),
+		status: 429,
+		body: { error: "slow down", code: "RATE_LIMITED" },
+	},
+	{
+		name: "an empty prepared JSON error falls back to the message",
+		exception: () => new HTTPException(403, { message: "m", res: Response.json({ error: "" }) }),
+		status: 403,
+		body: { error: "m", code: "FORBIDDEN" },
+	},
+	{
+		name: "a non-string prepared JSON error falls back to the message",
+		exception: () => new HTTPException(403, { message: "m", res: Response.json({ error: 42 }) }),
+		status: 403,
+		body: { error: "m", code: "FORBIDDEN" },
+	},
+	{
+		name: "a prepared JSON body without error falls back to the message, keeping its fields",
+		exception: () => new HTTPException(409, { message: "m", res: Response.json({ detail: "d" }) }),
+		status: 409,
+		body: { error: "m", code: "CONFLICT", detail: "d" },
+	},
+	{
+		name: "a JSON body with an empty error and no message answers Request failed, not the JSON text",
+		exception: () => new HTTPException(403, { res: Response.json({ error: "" }) }),
+		status: 403,
+		body: { error: "Request failed", code: "FORBIDDEN" },
+	},
+	{
+		name: "a JSON object without error and no message answers Request failed, keeping its fields",
+		exception: () => new HTTPException(409, { res: Response.json({ detail: "d" }) }),
+		status: 409,
+		body: { error: "Request failed", code: "CONFLICT", detail: "d" },
+	},
+	{
+		name: "a JSON body that is not an object adds no fields and is not used as text",
+		exception: () => new HTTPException(400, { res: Response.json([1, 2]) }),
+		status: 400,
+		body: { error: "Request failed", code: "VALIDATION" },
+	},
+	{
+		name: "a JSON body sent as text/plain is still read as JSON",
+		exception: () => new HTTPException(409, { res: new Response('{"error":"taken"}') }),
+		status: 409,
+		body: { error: "taken", code: "CONFLICT" },
+	},
+	{
+		name: "a plain-text body answers its text when there is no message",
+		exception: () => new HTTPException(401, { res: new Response("Unauthorized") }),
+		status: 401,
+		body: { error: "Unauthorized", code: "UNAUTHORIZED" },
+	},
+	{
+		name: "the message wins over a plain-text body",
+		exception: () => new HTTPException(401, { message: "m", res: new Response("Unauthorized") }),
+		status: 401,
+		body: { error: "m", code: "UNAUTHORIZED" },
+	},
+	{
+		name: "an empty prepared body and no message answer Request failed",
+		exception: () => new HTTPException(404, { res: new Response(null) }),
+		status: 404,
+		body: { error: "Request failed", code: "NOT_FOUND" },
+	},
+	{
+		name: "no prepared body and no message answer Request failed",
+		exception: () => new HTTPException(503),
+		status: 503,
+		body: { error: "Request failed", code: "INTERNAL" },
+	},
+	{
+		name: "an empty prepared code falls back to the status table",
+		exception: () => new HTTPException(403, { res: Response.json({ error: "e", code: "" }) }),
+		status: 403,
+		body: { error: "e", code: "FORBIDDEN" },
+	},
+	{
+		name: "a non-string prepared code falls back to the status table",
+		exception: () => new HTTPException(429, { res: Response.json({ error: "e", code: 7 }) }),
+		status: 429,
+		body: { error: "e", code: "RATE_LIMITED" },
+	},
+];
+
 describe("apiHono global error handler", () => {
 	beforeAll(() => {
 		apiHono.get("/test/app-error", () => {
@@ -20,6 +156,24 @@ describe("apiHono global error handler", () => {
 		apiHono.get("/test/http-exception/:status", (c) => {
 			const status = Number(c.req.param("status")) as ContentfulStatusCode;
 			throw new HTTPException(status, { message: "m" });
+		});
+		apiHono.get("/test/prepared/:index", (c) => {
+			const found = PREPARED_CASES[Number(c.req.param("index"))];
+			if (!found) return c.notFound();
+			throw found.exception();
+		});
+		apiHono.get("/test/prepared-spoofed-id", () => {
+			throw new HTTPException(403, {
+				res: Response.json({ error: "no", requestId: "spoofed" }, { status: 403 }),
+			});
+		});
+		apiHono.get("/test/prepared-headers", () => {
+			throw new HTTPException(429, {
+				res: new Response("slow down", {
+					status: 429,
+					headers: { "Content-Type": "text/plain", "Retry-After": "60" },
+				}),
+			});
 		});
 		const guarded = createHono(bearerAuth({ token: "secret" }));
 		guarded.get("/ping", (c) => c.json({ ok: true }));
@@ -70,6 +224,36 @@ describe("apiHono global error handler", () => {
 		expect(await res.json()).toEqual({
 			error: "m",
 			code,
+			requestId: res.headers.get("x-request-id"),
+		});
+	});
+
+	it.each(PREPARED_CASES)("$name", async (testCase) => {
+		const res = await apiHono.request(`/api/test/prepared/${PREPARED_CASES.indexOf(testCase)}`);
+
+		expect(res.status).toBe(testCase.status);
+		expect(await res.json()).toEqual({
+			...testCase.body,
+			requestId: res.headers.get("x-request-id"),
+		});
+	});
+
+	it("replaces a requestId in the prepared body with the response's X-Request-Id", async () => {
+		const res = await apiHono.request("/api/test/prepared-spoofed-id");
+		const body = (await res.json()) as Record<string, unknown>;
+
+		expect(body.requestId).not.toBe("spoofed");
+		expect(body.requestId).toBe(res.headers.get("x-request-id"));
+	});
+
+	it("keeps a prepared response's headers but answers JSON", async () => {
+		const res = await apiHono.request("/api/test/prepared-headers");
+
+		expect(res.headers.get("retry-after")).toBe("60");
+		expect(res.headers.get("content-type")).toMatch(/^application\/json/);
+		expect(await res.json()).toEqual({
+			error: "slow down",
+			code: "RATE_LIMITED",
 			requestId: res.headers.get("x-request-id"),
 		});
 	});

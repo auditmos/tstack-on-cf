@@ -35,8 +35,8 @@ Add a new class only when none of these fits. Let unexpected errors propagate to
 
 - **What is logged:** anything that is neither an `AppError` nor an `HTTPException`, and an `HTTPException` with status ≥ 500. An `AppError` (any status) and an `HTTPException` below 500 are deliberate answers, not logged.
 - **`route`** is the route pattern, never the URL: `routePath(c, -1)` from `hono/route` in the API (not the deprecated `c.req.routePath`).
-- **`error`** is `{ name, message, stack }`. `name` is the class's name when a subclass left it at `"Error"` (`HTTPException`); `stack` is left out when there is none; a non-`Error` value is `{ name: "NonError", message: String(value) }`.
-- **Redaction:** the values of the env's `SECRET_NAMES` that are 8+ characters long become `[redacted]` in `error.message` and `error.stack`. `SECRET_NAMES` must equal `secrets.required` in `wrangler.jsonc`; `src/secrets-contract.test.ts` fails when they differ, so add a new secret to both.
+- **`error`** is `{ name, message, stack }`, always strings, whatever the thrown value's fields hold, and the function never throws. `name` is the class's name when `name` is not a non-empty string or is the inherited `"Error"` (`HTTPException`); `message` is `String(message)`, else the value's tag, else `[unprintable]`; `stack` is kept only when it is a non-empty string; a non-`Error` value is `{ name: "NonError", message }`.
+- **Redaction:** the values of the env's `SECRET_NAMES` that are 8+ characters long become `[redacted]` in `error.name`, `error.message` and `error.stack`. `SECRET_NAMES` must equal `secrets.required` in `wrangler.jsonc`; `src/secrets-contract.test.ts` fails when they differ, so add a new secret to both.
 
 ## Result Pattern
 

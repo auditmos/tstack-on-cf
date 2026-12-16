@@ -44,13 +44,21 @@ this repository:
   - `route` is the route pattern, never the URL, which carries ids and the
     query. In the API it is `routePath(c, -1)` from `hono/route`: the
     endpoint's pattern, even when a `createHono` middleware threw.
-  - `error.name` is the error's `name`, or its class's name when a subclass
-    left `name` at the inherited `"Error"` (Hono's `HTTPException` does).
-    `stack` is left out when the error has none. A thrown value that is not an
-    `Error` is `{ name: "NonError", message: String(value) }`.
+  - `name`, `message` and `stack` are always strings, and the function never
+    throws, whatever the thrown value or its fields hold: JavaScript does not
+    enforce an `Error`'s field types (`Object.assign(new Error(t), json)` can
+    make `message` an array). A field whose read throws counts as `undefined`.
+  - `error.name` is the error's `name`, or its class's name when `name` says
+    nothing: not a non-empty string, or the inherited `"Error"` that a subclass
+    such as Hono's `HTTPException` leaves. `"Error"` when the class has no
+    usable name either.
+  - `error.message` is `String(message)`; when that throws, the value's tag
+    (`[object Object]`), else `[unprintable]`. `stack` is kept only when it
+    is a non-empty string, and left out otherwise. A thrown value that is not an
+    `Error` is `{ name: "NonError", message }`, its text found the same way.
   - The values of the Worker's secrets that are 8 or more characters long
-    become `[redacted]` in `error.message` and `error.stack`, longest first,
-    before `JSON.stringify`. The names are `SECRET_NAMES`, which
+    become `[redacted]` in `error.name`, `error.message` and `error.stack`,
+    longest first, before `JSON.stringify`. The names are `SECRET_NAMES`, which
     `src/secrets-contract.test.ts` keeps equal to `secrets.required` in every
     block of `wrangler.jsonc`. Nothing else is redacted: the URL, headers and
     body are never in the record.

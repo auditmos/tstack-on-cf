@@ -1,3 +1,10 @@
+# [2.1.0](https://github.com/auditmos/tstack-on-cf/compare/v2.0.3...v2.1.0) (2026-12-16)
+
+
+### Features
+
+* **api:** request ids, one error renderer, services returning Result ([39ecc9e](https://github.com/auditmos/tstack-on-cf/commit/39ecc9e9d9f1795b6a2aa2c386b81e16ed7252f9))
+
 ## [2.0.3](https://github.com/auditmos/tstack-on-cf/compare/v2.0.2...v2.0.3) (2026-12-16)
 
 ## [2.0.2](https://github.com/auditmos/tstack-on-cf/compare/v2.0.1...v2.0.2) (2026-11-24)

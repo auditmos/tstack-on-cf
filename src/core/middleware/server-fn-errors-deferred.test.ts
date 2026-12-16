@@ -10,7 +10,9 @@ import {
 	LEAK,
 	overTheWire,
 	rejectSoon,
+	viaIterable,
 	viaPromise,
+	viaStream,
 } from "./server-fn-call.fixture";
 
 // A server function's result can deliver a failure after the handler returned:
@@ -87,6 +89,67 @@ describe("serverFnErrors on a failure the result delivers after the handler retu
 				route: "serverFn:listClients",
 			});
 			expect(JSON.stringify(record)).not.toContain(DATABASE_PASSWORD);
+		},
+	);
+
+	/** A value whose walk fails: reading its `rows` throws the leak, as a getter on a driver's row might. */
+	const poisoned = (): Bag => ({
+		get rows(): never {
+			throw new Error(LEAK);
+		},
+	});
+
+	// Round 2, finding 3: a value delivered later whose walk throws is a failure like any other.
+	const POISONED: [string, () => unknown, (client: unknown) => Promise<{ failure: unknown }>][] = [
+		[
+			"a promise's resolved value",
+			() => ({ later: Promise.resolve(poisoned()) }),
+			(client) => viaPromise((client as Bag).later),
+		],
+		[
+			"an async iterable's item",
+			() => ({
+				items: (async function* () {
+					yield poisoned();
+				})(),
+			}),
+			(client) => viaIterable((client as Bag).items),
+		],
+		[
+			"an async iterable's return value",
+			() => ({
+				items: {
+					[Symbol.asyncIterator]: () => ({ next: async () => ({ done: true, value: poisoned() }) }),
+				},
+			}),
+			(client) => viaIterable((client as Bag).items),
+		],
+		[
+			"a stream chunk",
+			() => ({
+				stream: new ReadableStream({
+					start(controller) {
+						controller.enqueue(poisoned());
+						controller.close();
+					},
+				}),
+			}),
+			(client) => viaStream((client as Bag).stream),
+		],
+	];
+
+	it.each(POISONED)(
+		"%s whose walk throws: the client reads the 500 INTERNAL AppError, never the message, and one record is logged",
+		async (_where, result, read) => {
+			const { client, wire } = overTheWire(await callServerFn(result()));
+			const { failure } = await read(client);
+			const sent = await wire;
+
+			expect(sent).not.toContain("Failed query");
+			expect(sent).not.toContain(DATABASE_PASSWORD);
+			expect(failure).toBeInstanceOf(AppError);
+			expect(failure).toMatchObject({ ...INTERNAL, requestId: CF_RAY });
+			expect(loggedRecord()).toMatchObject({ requestId: CF_RAY, route: "serverFn:listClients" });
 		},
 	);
 

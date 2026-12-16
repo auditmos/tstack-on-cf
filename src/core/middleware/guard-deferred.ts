@@ -209,7 +209,7 @@ function wrap(source: object, kind: SourceKind, session: Session): unknown {
 
 /**
  * A stream of `source`'s chunks, each walked, read only as its own reader
- * reads (no chunk is buffered ahead); its error becomes `onFailure`'s answer,
+ * reads (no chunk is buffered ahead); its error, or a chunk's failed walk, becomes `onFailure`'s answer,
  * and cancelling it cancels `source`.
  */
 function guardStream(source: ReadableStream<unknown>, session: Session): ReadableStream<unknown> {
@@ -217,16 +217,17 @@ function guardStream(source: ReadableStream<unknown>, session: Session): Readabl
 	return new ReadableStream(
 		{
 			async pull(controller) {
-				let chunk: ReadableStreamReadResult<unknown>;
+				let chunk: { done: boolean; value: unknown };
 				try {
 					reader ??= source.getReader();
-					chunk = await reader.read();
+					const read = await reader.read();
+					chunk = { done: read.done, value: read.done ? undefined : walk(read.value, session) };
 				} catch (failure) {
 					controller.error(session.onFailure(failure));
 					return;
 				}
 				if (chunk.done) controller.close();
-				else controller.enqueue(walk(chunk.value, session));
+				else controller.enqueue(chunk.value);
 			},
 			cancel: (reason) => (reader ?? source).cancel(reason),
 		},
@@ -265,11 +266,11 @@ async function* guardIterator(
 			open = false;
 			const step = await attempt(async () => {
 				const next = await iterator.next();
-				return { done: next.done === true, value: next.value };
+				return { done: next.done === true, value: walk(next.value, session) };
 			}, session);
-			if (step.done) return walk(step.value, session);
+			if (step.done) return step.value;
 			open = true;
-			yield walk(step.value, session);
+			yield step.value;
 		}
 	} finally {
 		if (open) await attempt(async () => iterator.return?.(), session);
@@ -286,19 +287,18 @@ async function attempt<T>(run: () => T | PromiseLike<T>, session: Session): Prom
 }
 
 /**
- * Settles like `source`, with its value walked and its failure replaced. It
- * awaits `source` at once, so a failure is handled even when nothing awaits
- * the wrapper; the wrapper's own rejection is marked handled for that case.
+ * Settles like `source`, with its value walked and its failure, or the walk's,
+ * replaced. It awaits `source` at once, so a failure is handled even when
+ * nothing awaits the wrapper; the wrapper's own rejection is marked handled
+ * for that case.
  */
 function guardThenable(source: PromiseLike<unknown>, session: Session): Promise<unknown> {
 	const guarded = (async () => {
-		let value: unknown;
 		try {
-			value = await source;
+			return walk(await source, session);
 		} catch (failure) {
 			throw session.onFailure(failure);
 		}
-		return walk(value, session);
 	})();
 	guarded.catch(() => undefined);
 	return guarded;

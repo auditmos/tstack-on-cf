@@ -114,7 +114,7 @@ export const viaPromise = async (promise: unknown): Promise<Read> => ({
 	failure: await failureOf(promise),
 });
 
-async function viaIterable(iterable: unknown): Promise<Read> {
+export async function viaIterable(iterable: unknown): Promise<Read> {
 	const before: unknown[] = [];
 	try {
 		for await (const item of iterable as AsyncIterable<unknown>) before.push(item);
@@ -124,7 +124,7 @@ async function viaIterable(iterable: unknown): Promise<Read> {
 	expect.fail("the iterable finished; expected it to throw");
 }
 
-async function viaStream(stream: unknown): Promise<Read> {
+export async function viaStream(stream: unknown): Promise<Read> {
 	const reader = (stream as ReadableStream<unknown>).getReader();
 	const before: unknown[] = [];
 	try {

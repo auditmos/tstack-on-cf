@@ -98,18 +98,19 @@ describe("toApiError", () => {
 		expect(err.requestId).toBe("req-409");
 	});
 
-	// Hono's own 404 for an unknown /api route is plain text, but `requestId()`
-	// has already set the header.
-	it("takes the request id from the X-Request-Id header when the body has none", async () => {
-		const res = new Response("404 Not Found", {
-			status: 404,
-			headers: { "X-Request-Id": "req-404" },
+	// Every error body the API writes holds its request id, but a proxy that
+	// replaces the body with text keeps the API's headers.
+	it("takes the request id from the X-Request-Id header when the body is not JSON", async () => {
+		const res = new Response("Bad Gateway", {
+			status: 502,
+			headers: { "X-Request-Id": "req-502" },
 		});
 
 		const err = await toApiError(res, "Failed to fetch client");
 
 		expect(err.message).toBe("Failed to fetch client");
-		expect(err.requestId).toBe("req-404");
+		expect(err.status).toBe(502);
+		expect(err.requestId).toBe("req-502");
 	});
 
 	// A gateway or the platform can answer before the Worker does, with an HTML

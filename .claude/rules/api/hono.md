@@ -13,7 +13,7 @@ paths:
 
 ## Middleware
 
-Global, in `api.ts`: `requestId()` (a caller's well-formed `X-Request-Id`, else `cf-ray`, else a UUID — echoed as `X-Request-Id`) → `apiHono.onError(onErrorHandler)`.
+Global, in `api.ts`: `requestId()` (a caller's well-formed `X-Request-Id`, else `cf-ray`, else a UUID — echoed as `X-Request-Id`) → `apiHono.onError(onErrorHandler)` → `apiHono.notFound(...)`, which hands `onErrorHandler` a 404 `NOT_FOUND` `AppError` (see Errors).
 
 Middleware passed to `createHono()` runs on `*` before the endpoint's handlers. That is the one place to attach auth: an endpoint is only as protected as the factory call that built it. The template ships no auth — see the README's "Security posture" section before deploying.
 
@@ -55,6 +55,7 @@ Read a JSON body only through `parseJsonBody`: `c.req.json()` throws a bare `Syn
 | Service | return `{ ok: false, error: AppError }`; the handler's `unwrap` throws it | `{ error, code, field?, requestId }` with the `AppError` status |
 | Validation | `parseRequest` / `parseJsonBody` throw a `VALIDATION` `AppError` | same, 400 |
 | Middleware short-circuit (auth, rate limit) | throw `AppError`, or `HTTPException` from `hono/http-exception` | `HTTPException` → `{ error, code, requestId }` plus a prepared JSON body's other fields (e.g. `retryAfter`), with its status and its prepared response's headers (e.g. `WWW-Authenticate`); logged like the row below when its status is ≥ 500 |
+| No route matches: an unknown path, the bare `/api`, too many segments, a wrong method on a known path, a trailing slash, a preflight; or a handler returns `c.notFound()` | `apiHono.notFound` hands `onErrorHandler` an `AppError("Not found", "NOT_FOUND", 404)` | `{ error: "Not found", code: "NOT_FOUND", requestId }`, 404, never the URL, not logged; a `HEAD` gets the same status and headers with no body. A wrong method is a 404, not a 405 (the contract has no code for it), and a trailing slash is not matched to its route |
 | Anything unexpected | let it propagate | logged as one redacted `unhandled_error` record (`{ message, requestId, method, route, error: { name, message, stack } }`, written by `logUnhandledError` in `src/core/unhandled-error.ts`), then `{ error: "Internal server error", code: "INTERNAL", requestId }` with 500 — the message never leaves the Worker |
 
 An `HTTPException`'s `error` is its prepared JSON body's `error`, else its message, else a non-JSON prepared body's text (`bearerAuth`'s `Unauthorized`), else `"Request failed"`. Its `code` is the prepared JSON body's `code`, else by status:

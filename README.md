@@ -397,6 +397,7 @@ Every response carries an `X-Request-Id` header: the caller's own, if it is well
 | A delete | 204 | none |
 | An `AppError` (service, validation, your middleware) | its status | `{ error, code, field?, requestId }` |
 | Hono's `HTTPException` (e.g. `bearerAuth`) | its status | `{ error, code, requestId }`, plus a prepared JSON body's other fields |
+| No route matches (unknown path, wrong method, trailing slash), or a handler's `c.notFound()` | 404 | `{ error: "Not found", code: "NOT_FOUND", requestId }` |
 | Anything unexpected | 500 | `{ error: "Internal server error", code: "INTERNAL", requestId }` |
 
 Clients branch on `code`, never on `error`. An `HTTPException` takes its `code` from its prepared JSON body, else from its status (400 `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 429 `RATE_LIMITED`, other 4xx `BAD_REQUEST`, 5xx `INTERNAL`).
@@ -408,6 +409,7 @@ Clients branch on `code`, never on `error`. An `HTTPException` takes its `code` 
 ```ts
 // src/hono/api.ts
 import { requestId } from "hono/request-id";
+import { AppError } from "@/core/errors";
 import clientsEndpoint from "@/hono/api/clients";
 import healthEndpoint from "@/hono/api/health";
 import { createHono } from "./factory";
@@ -418,6 +420,7 @@ export const apiHono = createHono(
 ).basePath("/api");
 
 apiHono.onError(onErrorHandler);
+apiHono.notFound((c) => onErrorHandler(new AppError("Not found", "NOT_FOUND", 404), c));
 
 apiHono.route("/health", healthEndpoint);
 apiHono.route("/clients", clientsEndpoint);

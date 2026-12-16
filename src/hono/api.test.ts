@@ -153,6 +153,14 @@ describe("apiHono global error handler", () => {
 		apiHono.all("/test/boom-any", () => {
 			throw new Error("any method");
 		});
+		apiHono.get("/test/boom/:id", () => {
+			throw new Error("boom by id");
+		});
+		const guardedBoom = createHono(async () => {
+			throw new Error("guard failed");
+		});
+		guardedBoom.get("/:id", (c) => c.json({ ok: true }));
+		apiHono.route("/test/guarded", guardedBoom);
 		apiHono.get("/test/http-exception", () => {
 			throw new HTTPException(403, { message: "forbidden" });
 		});
@@ -312,6 +320,22 @@ describe("apiHono global error handler", () => {
 
 		expect(res.status).toBe(500);
 		expect(parseRecord(logs).method).toBe("DELETE");
+	});
+
+	it("logs the route pattern, never the URL's ids or query", async () => {
+		const id = "3f2b8c1e-7a4d-4e6f-9b0a-1c2d3e4f5a6b";
+		const { logs } = await requestLogged(`/api/test/boom/${id}?q=1`, { method: "GET" });
+
+		expect(parseRecord(logs).route).toBe("/api/test/boom/:id");
+		const raw = logs[0]?.args[0] as string;
+		expect(raw).not.toContain(id);
+		expect(raw).not.toContain("q=1");
+	});
+
+	it("logs the endpoint's pattern, not the middleware's, when a createHono middleware throws", async () => {
+		const { logs } = await requestLogged("/api/test/guarded/abc", { method: "GET" });
+
+		expect(parseRecord(logs).route).toBe("/api/test/guarded/:id");
 	});
 });
 

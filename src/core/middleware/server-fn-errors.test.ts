@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { notFound, redirect } from "@tanstack/react-router";
 import type { AnySerializationAdapter } from "@tanstack/react-router/ssr/client";
 import { createDefaultSerovalPlugins, makeSerovalPlugin } from "@tanstack/react-router/ssr/client";
@@ -247,5 +248,23 @@ describe("appErrorAdapter through Start's serializer", () => {
 		expect(back).not.toHaveProperty("status");
 		expect(back).not.toHaveProperty("field");
 		expect(back).not.toHaveProperty("requestId");
+	});
+
+	it("runs on the seroval Start itself uses, declared in router-core's own range", () => {
+		const fromRouter = createRequire(require.resolve("@tanstack/react-router/package.json"));
+		const routerCorePkg = fromRouter.resolve("@tanstack/router-core/package.json");
+		const routerCore = createRequire(routerCorePkg)(routerCorePkg) as {
+			dependencies: Record<string, string>;
+		};
+		const startSeroval = createRequire(routerCorePkg)("seroval/package.json") as {
+			version: string;
+		};
+		const ownSeroval = createRequire(__filename)("seroval/package.json") as { version: string };
+		const manifest = createRequire(__filename)("../../../package.json") as {
+			devDependencies: Record<string, string>;
+		};
+
+		expect(ownSeroval.version).toBe(startSeroval.version);
+		expect(manifest.devDependencies.seroval).toBe(routerCore.dependencies.seroval);
 	});
 });

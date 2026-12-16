@@ -1,3 +1,10 @@
+# [2.2.0](https://github.com/auditmos/tstack-on-cf/compare/v2.1.0...v2.2.0) (2026-12-16)
+
+
+### Features
+
+* show request id on client errors; upgrade Biome to 2.6.8 ([1a542ce](https://github.com/auditmos/tstack-on-cf/commit/1a542ce4f627720cdb81d0138513a5cc00a6c116))
+
 # [2.1.0](https://github.com/auditmos/tstack-on-cf/compare/v2.0.3...v2.1.0) (2026-12-16)
 
 

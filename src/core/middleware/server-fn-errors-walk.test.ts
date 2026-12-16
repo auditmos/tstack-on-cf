@@ -176,6 +176,74 @@ const NOTHING_TO_WRAP: [string, () => unknown][] = [
 	["a RawStream", () => ({ raw: new RawStream(new ReadableStream<Uint8Array>()) })],
 ];
 
+type Keyed = Record<PropertyKey, unknown>;
+
+// Round 2, finding 4: a copy keeps every property seroval sends of the
+// original. Its `parseProperties` sends the enumerable string keys and four
+// well-known symbols: `Symbol.iterator`, `Symbol.asyncIterator`,
+// `Symbol.toStringTag` and `Symbol.isConcatSpreadable`.
+const SENT_SYMBOLS: [string, Keyed, (rows: unknown) => unknown, unknown][] = [
+	[
+		"Symbol.iterator",
+		{
+			*[Symbol.iterator]() {
+				yield "a";
+				yield "b";
+			},
+		},
+		(rows) => [...(rows as Iterable<unknown>)],
+		["a", "b"],
+	],
+	[
+		"Symbol.toStringTag",
+		{ [Symbol.toStringTag]: "Rows" },
+		(rows) => Object.prototype.toString.call(rows),
+		"[object Rows]",
+	],
+	[
+		"Symbol.isConcatSpreadable",
+		{ [Symbol.isConcatSpreadable]: true },
+		(rows) => (rows as Keyed)[Symbol.isConcatSpreadable],
+		true,
+	],
+];
+
+const SYMBOL_HOLDERS: [string, (symbols: Keyed) => unknown][] = [
+	["a plain object beside a promise", (symbols) => ({ total: Promise.resolve(3), ...symbols })],
+	[
+		"an object that is also an async iterable",
+		// Defined, not assigned: an async generator's inherited `Symbol.toStringTag` is read-only.
+		(symbols) =>
+			Object.defineProperties(
+				(async function* () {
+					yield 1;
+				})(),
+				Object.getOwnPropertyDescriptors(symbols),
+			),
+	],
+];
+
+describe("serverFnErrors copying an object that holds a source", () => {
+	it.each(
+		SENT_SYMBOLS.flatMap(([symbol, symbols, probe, expected]) =>
+			SYMBOL_HOLDERS.map(
+				([holder, make]) => [symbol, holder, symbols, make, probe, expected] as const,
+			),
+		),
+	)(
+		"%s on %s: the client reads it as it does without the boundary",
+		async (_symbol, _holder, symbols, make, probe, expected) => {
+			const guarded = overTheWire(await callServerFn({ rows: make(symbols) }));
+			const unguarded = overTheWire({ result: { rows: make(symbols) } });
+			await Promise.all([guarded.wire, unguarded.wire]);
+			const got = probe((guarded.client as Bag).rows);
+
+			expect(got).toEqual(expected);
+			expect(got).toEqual(probe((unguarded.client as Bag).rows));
+		},
+	);
+});
+
 describe("serverFnErrors walking one object referenced many times", () => {
 	it("walks an array holding one object 30 000 times in under 500 ms, and wraps its promise once", async () => {
 		const shared = { later: rejectSoon(new Error(LEAK)) };

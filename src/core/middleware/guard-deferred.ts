@@ -153,12 +153,31 @@ function entriesOf(container: object, kind: ContainerKind): Container["entries"]
 			return entries;
 		}
 		case "object":
-			return Object.entries(container);
+			return [...Object.entries(container), ...sentSymbols(container)];
 		case "map":
 			return [...(container as Map<unknown, unknown>)];
 		case "set":
 			return [...(container as Set<unknown>)].map((member) => [member, member]);
 	}
+}
+
+/**
+ * The well-known symbols seroval sends of an object beside its enumerable
+ * string keys, each when it is `in` the object (seroval's `parseProperties`),
+ * so a copy or a wrapper keeps what the original would have sent.
+ */
+const SENT_SYMBOLS = [
+	Symbol.iterator,
+	Symbol.asyncIterator,
+	Symbol.toStringTag,
+	Symbol.isConcatSpreadable,
+];
+
+function sentSymbols(value: object): [symbol, unknown][] {
+	return SENT_SYMBOLS.filter((symbol) => symbol in value).map((symbol) => [
+		symbol,
+		(value as Record<symbol, unknown>)[symbol],
+	]);
 }
 
 function emptyCopy(original: object): object {
@@ -185,7 +204,7 @@ function put(copy: object, kind: ContainerKind, key: unknown, value: unknown): v
 			return;
 		case "object":
 			// Defined, not assigned, so a key such as `__proto__` stays an own property.
-			Object.defineProperty(copy, key as string, {
+			Object.defineProperty(copy, key as PropertyKey, {
 				value,
 				enumerable: true,
 				writable: true,
@@ -246,6 +265,9 @@ function guardIterable(source: AsyncIterable<unknown>, session: Session): AsyncI
 	session.wrappers.set(source, wrapper);
 	const properties = walk(Object.fromEntries(Object.entries(source)), session) as object;
 	for (const [key, value] of Object.entries(properties)) put(wrapper, "object", key, value);
+	for (const [symbol, value] of sentSymbols(source)) {
+		if (symbol !== Symbol.asyncIterator) put(wrapper, "object", symbol, value);
+	}
 	return wrapper;
 }
 

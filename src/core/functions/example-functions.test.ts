@@ -1,6 +1,7 @@
 import { expectTypeOf } from "vitest";
 import { AppError } from "@/core/errors";
-import { examplefunction, validateExampleInput } from "./example-functions";
+import { examplefunction } from "./example-functions";
+import { validateExampleInput } from "./example-input";
 
 /** What `validateExampleInput` throws for `input`; fails the test when it returns. */
 function thrownBy(input: { exampleKey: string }): unknown {

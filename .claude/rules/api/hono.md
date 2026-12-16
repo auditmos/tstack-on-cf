@@ -48,14 +48,22 @@ Read a JSON body only through `parseJsonBody`: `c.req.json()` throws a bare `Syn
 
 ## Errors
 
-`onErrorHandler` in `src/hono/middleware/error-handler.ts` renders every error body; each carries the `requestId` that the response's `X-Request-Id` header and the log line also carry.
+`onErrorHandler` in `src/hono/middleware/error-handler.ts` renders every error body; each carries a `code` clients branch on, and the `requestId` that the response's `X-Request-Id` header and the log line also carry.
 
 | Source | How | Body |
 |---|---|---|
 | Service | return `{ ok: false, error: AppError }`; the handler's `unwrap` throws it | `{ error, code, field?, requestId }` with the `AppError` status |
 | Validation | `parseRequest` / `parseJsonBody` throw a `VALIDATION` `AppError` | same, 400 |
-| Middleware short-circuit (auth, rate limit) | throw `AppError`, or `HTTPException` from `hono/http-exception` | `HTTPException` → `{ error, requestId }` with its status and its prepared response's headers (e.g. `WWW-Authenticate`) |
-| Anything unexpected | let it propagate | logged with `requestId`, then `{ error: "Internal server error", requestId }` with 500 — the message never leaves the Worker |
+| Middleware short-circuit (auth, rate limit) | throw `AppError`, or `HTTPException` from `hono/http-exception` | `HTTPException` → `{ error, code, requestId }` plus a prepared JSON body's other fields (e.g. `retryAfter`), with its status and its prepared response's headers (e.g. `WWW-Authenticate`) |
+| Anything unexpected | let it propagate | logged with `requestId`, then `{ error: "Internal server error", code: "INTERNAL", requestId }` with 500 — the message never leaves the Worker |
+
+An `HTTPException`'s `error` is its prepared JSON body's `error`, else its message, else a non-JSON prepared body's text (`bearerAuth`'s `Unauthorized`), else `"Request failed"`. Its `code` is the prepared JSON body's `code`, else by status:
+
+| Status | 400 | 401 | 403 | 404 | 409 | 429 | other 4xx | 5xx |
+|---|---|---|---|---|---|---|---|---|
+| `code` | `VALIDATION` | `UNAUTHORIZED` | `FORBIDDEN` | `NOT_FOUND` | `CONFLICT` | `RATE_LIMITED` | `BAD_REQUEST` | `INTERNAL` |
+
+A `requestId` in the prepared body is replaced by the request's.
 
 Which error class when, and Postgres error mapping, are in `error-handling.md`.
 

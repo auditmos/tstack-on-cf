@@ -17,8 +17,8 @@ Every error class lives in `src/core/errors.ts`. A bare `Error` gives callers, t
 
 | Class | Throw it for | What happens |
 |-------|--------------|--------------|
-| `AppError` | A known failure the API maps to a response | `onErrorHandler` sends `{ error, code, field?, requestId }` with its status — the message reaches the client |
-| `HTTPException` (Hono's) | A middleware short-circuit; Hono's own middleware (`bearerAuth`, …) throws it | `{ error, requestId }` with its status; its response's headers (e.g. `WWW-Authenticate`) are kept |
+| `AppError` | A known failure the API maps to a response | `onErrorHandler` sends `{ error, code, field?, requestId }` with its status — the message reaches the client. `code` is an `ErrorCode`, one of the contract's eight: `VALIDATION`, `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `RATE_LIMITED`, `INTERNAL` |
+| `HTTPException` (Hono's) | A middleware short-circuit; Hono's own middleware (`bearerAuth`, …) throws it | `{ error, code, requestId }` with its status, plus a prepared JSON body's other fields (e.g. `retryAfter`); its response's headers (e.g. `WWW-Authenticate`) are kept. `error`: the prepared JSON `error`, else its message, else a non-JSON prepared body's text, else `"Request failed"`. `code`: the prepared JSON `code`, else by status — 400 `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 429 `RATE_LIMITED`, other 4xx `BAD_REQUEST`, 5xx `INTERNAL` |
 | `ApiError` | A failed fetch on the client, built with `toApiError(res, fallback)` | Keeps the API's status, code, field and `requestId` (body, else `X-Request-Id` header); falls back to `fallback` when the body is not JSON |
 | `InvariantError` | A state that means the code is wrong (wiring mistake, broken contract) | Not an `AppError`, so it becomes a logged generic 500 and its message never reaches the client |
 

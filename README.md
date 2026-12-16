@@ -388,8 +388,10 @@ Every response carries an `X-Request-Id` header: the caller's own, if it is well
 | A list | 200 | `{ data, pagination }` |
 | A delete | 204 | none |
 | An `AppError` (service, validation, your middleware) | its status | `{ error, code, field?, requestId }` |
-| Hono's `HTTPException` (e.g. `bearerAuth`) | its status | `{ error, requestId }` |
-| Anything unexpected | 500 | `{ error: "Internal server error", requestId }` |
+| Hono's `HTTPException` (e.g. `bearerAuth`) | its status | `{ error, code, requestId }`, plus a prepared JSON body's other fields |
+| Anything unexpected | 500 | `{ error: "Internal server error", code: "INTERNAL", requestId }` |
+
+Clients branch on `code`, never on `error`. An `HTTPException` takes its `code` from its prepared JSON body, else from its status (400 `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 429 `RATE_LIMITED`, other 4xx `BAD_REQUEST`, 5xx `INTERNAL`).
 
 `onErrorHandler` (`src/hono/middleware/error-handler.ts`) renders every failure. It logs the unexpected ones with the same `requestId`, so a client's report can be matched to the log line, and their message never reaches the client. `parseRequest` and `parseJsonBody` (`src/hono/validation.ts`) throw a `VALIDATION` error carrying the first failing field's message and its name, which is what lets the form show it under that field. A body that is not JSON is a 400 as well. Read bodies only through `parseJsonBody`, which `src/hono/request-bodies.test.ts` enforces. The health endpoints keep their own probe-oriented shapes.
 
@@ -448,7 +450,7 @@ const clientsEndpoint = createHono(requireApiKey);
 
 Attach it per endpoint, or on the `createHono()` call in `src/hono/api.ts` to cover every mounted route at once. Existing call sites are untouched — `createHono()` with no arguments is exactly what it was, an unauthenticated endpoint.
 
-Hono's own middleware works here too: `createHono(bearerAuth({ token: … }))` throws an `HTTPException`, which `onErrorHandler` renders as `{ error, requestId }` with the 401's `WWW-Authenticate` header intact. Put middleware you write in `src/hono/middleware/`, and make it throw rather than `return c.json(...)` — a returned body skips `onErrorHandler` and loses its `requestId`, so the `no-middleware-json-response` Biome plugin fails lint on it.
+Hono's own middleware works here too: `createHono(bearerAuth({ token: … }))` throws an `HTTPException`, which `onErrorHandler` renders as `{ error: "Unauthorized", code: "UNAUTHORIZED", requestId }` with the 401's `WWW-Authenticate` header intact. Put middleware you write in `src/hono/middleware/`, and make it throw rather than `return c.json(...)` — a returned body skips `onErrorHandler` and loses its `requestId`, so the `no-middleware-json-response` Biome plugin fails lint on it.
 
 **Before you deploy:**
 

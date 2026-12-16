@@ -204,6 +204,7 @@ describe("clients API domain errors", () => {
 			expect(res.status).toBe(500);
 			expect(await res.json()).toEqual({
 				error: "Internal server error",
+				code: "INTERNAL",
 				requestId: expect.any(String),
 			});
 		} finally {

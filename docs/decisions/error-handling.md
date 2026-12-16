@@ -11,11 +11,27 @@ this repository:
   keeps a caller's well-formed `X-Request-Id`, else uses Cloudflare's `cf-ray`,
   else a UUID, and echoes it as `X-Request-Id`.
 - `onErrorHandler` (`src/hono/middleware/error-handler.ts`) is the only code
-  that writes an error body, and every body carries `requestId`:
+  that writes an error body, and every body carries `code` and `requestId`.
+  The body follows the error contract shared by the four Cloudflare templates,
+  [#44](https://github.com/auditmos/tstack-on-cf/issues/44) (points 1 and 2):
   - an `AppError` becomes `{ error, code, field?, requestId }` with its status;
-  - Hono's `HTTPException` becomes `{ error, requestId }` with its status and
-    its prepared response's headers;
-  - anything else is logged with `requestId` and becomes a generic 500.
+  - Hono's `HTTPException` becomes `{ error, code, requestId }` with its status
+    and its prepared response's headers (except `content-type` and
+    `content-length`). A prepared JSON object body's other fields are kept as
+    sent (e.g. `retryAfter`). `error` is the prepared JSON body's `error` if it
+    is a non-empty string, else the exception's message, else the prepared
+    body's text when it is not JSON (`bearerAuth`'s `Unauthorized`), else
+    `"Request failed"`. `code` is the prepared JSON body's `code` if it is a
+    non-empty string (even one outside `ErrorCode`), else the status's: 400
+    `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409
+    `CONFLICT`, 429 `RATE_LIMITED`, any other 4xx `BAD_REQUEST`, any 5xx
+    `INTERNAL`. A `requestId` in the prepared body is replaced;
+  - anything else is logged with `requestId` and becomes a generic 500,
+    `{ error: "Internal server error", code: "INTERNAL", requestId }`.
+- `ErrorCode` (`src/core/errors.ts`) holds the contract's eight core codes:
+  `VALIDATION`, `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`,
+  `CONFLICT`, `RATE_LIMITED`, `INTERNAL`. `toApiError` keeps those and drops
+  any other code.
 - Services in `src/hono/services/` hold the business rules and return
   `Result<T>` for failures their caller should expect (not found, conflict).
   Handlers `unwrap` the result, which returns the data or throws the `AppError`.

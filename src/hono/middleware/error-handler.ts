@@ -73,12 +73,18 @@ async function httpExceptionBody(
  * - `AppError` → `{ error, code, field?, requestId }` with its status
  * - `HTTPException` (Hono's own middleware throws these) → `{ error, code, requestId }`
  *   plus a prepared JSON body's other fields, with its status, keeping its
- *   prepared response's headers, e.g. a 401's `WWW-Authenticate`
+ *   prepared response's headers, e.g. a 401's `WWW-Authenticate`; logged when
+ *   its status is 500 or more
  * - anything else → logged, then a generic 500 `{ error, code: "INTERNAL", requestId }`
  *   whose message never leaves the Worker
+ *
+ * An `AppError` is a deliberate answer, so it is never logged, whatever its status.
  */
 export const onErrorHandler: ErrorHandler<{ Bindings: Env }> = async (err, c) => {
 	const requestId = c.get("requestId");
+	// `-1` is the endpoint's pattern even when a `*` middleware threw.
+	const logUnexpected = () =>
+		logUnhandledError(err, { requestId, method: c.req.method, route: routePath(c, -1) }, c.env);
 
 	if (err instanceof AppError) {
 		const body = {
@@ -91,6 +97,7 @@ export const onErrorHandler: ErrorHandler<{ Bindings: Env }> = async (err, c) =>
 	}
 
 	if (err instanceof HTTPException) {
+		if (err.status >= 500) logUnexpected();
 		const prepared = err.getResponse();
 		prepared.headers.forEach((value, name) => {
 			if (!BODY_HEADERS.has(name)) c.header(name, value);
@@ -98,7 +105,6 @@ export const onErrorHandler: ErrorHandler<{ Bindings: Env }> = async (err, c) =>
 		return c.json(await httpExceptionBody(err, prepared, requestId), err.status);
 	}
 
-	// `-1` is the endpoint's pattern even when a `*` middleware threw.
-	logUnhandledError(err, { requestId, method: c.req.method, route: routePath(c, -1) }, c.env);
+	logUnexpected();
 	return c.json({ error: "Internal server error", code: "INTERNAL", requestId }, 500);
 };

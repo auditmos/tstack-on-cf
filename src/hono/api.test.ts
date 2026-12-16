@@ -164,6 +164,12 @@ describe("apiHono global error handler", () => {
 		apiHono.get("/test/leak", () => {
 			throw new Error("connect as neon with s3cr3t-pass-123 failed");
 		});
+		apiHono.get("/test/upstream-down", () => {
+			throw new HTTPException(503, { message: "upstream down" });
+		});
+		apiHono.get("/test/app-error/:status", (c) => {
+			throw new AppError("deliberate", "INTERNAL", Number(c.req.param("status")));
+		});
 		apiHono.get("/test/http-exception", () => {
 			throw new HTTPException(403, { message: "forbidden" });
 		});
@@ -364,6 +370,42 @@ describe("apiHono global error handler", () => {
 
 		const error = parseRecord(logs).error as { message: string };
 		expect(error.message).toBe("connect as neon with [redacted] failed");
+	});
+
+	it("logs an HTTPException of status 500 or more under its class name", async () => {
+		const { res, logs } = await requestLogged("/api/test/upstream-down", { method: "GET" });
+
+		expect(res.status).toBe(503);
+		expect(parseRecord(logs)).toEqual({
+			message: "unhandled_error",
+			requestId: res.headers.get("x-request-id"),
+			method: "GET",
+			route: "/api/test/upstream-down",
+			error: {
+				name: "HTTPException",
+				message: "upstream down",
+				stack: expect.stringContaining("upstream down"),
+			},
+		});
+	});
+
+	// The bound of the logged range: an HTTPException is unexpected from 500 up.
+	it.each([500, 503, 599])("logs an HTTPException(%i)", async (status) => {
+		const { logs } = await requestLogged(`/api/test/http-exception/${status}`, { method: "GET" });
+
+		expect(parseRecord(logs).route).toBe("/api/test/http-exception/:status");
+	});
+
+	it.each([
+		["an HTTPException(404)", "/api/test/http-exception/404"],
+		["an HTTPException(499)", "/api/test/http-exception/499"],
+		["an AppError with status 400", "/api/test/app-error/400"],
+		["an AppError with status 500", "/api/test/app-error/500"],
+		["an AppError with status 503", "/api/test/app-error/503"],
+	])("does not log %s", async (_label, path) => {
+		const { logs } = await requestLogged(path, { method: "GET" });
+
+		expect(logs).toEqual([]);
 	});
 });
 

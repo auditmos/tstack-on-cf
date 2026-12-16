@@ -30,6 +30,40 @@ function errorWithStack(message: string, stackLine: string): Error {
 	return error;
 }
 
+class UnnamedError extends Error {}
+
+class NamedError extends Error {
+	constructor(message: string) {
+		super(message);
+		this.name = "CustomName";
+	}
+}
+
+function renamed(name: string): Error {
+	const error = new Error("m");
+	error.name = name;
+	return error;
+}
+
+describe("logUnhandledError error name", () => {
+	// `name`, except where a subclass left it at the inherited "Error" (Hono's
+	// HTTPException does): then the class's own name says more.
+	it.each([
+		{ label: "a plain Error", error: new Error("m"), name: "Error" },
+		{ label: "a built-in subclass", error: new TypeError("m"), name: "TypeError" },
+		{ label: "a subclass that sets name", error: new NamedError("m"), name: "CustomName" },
+		{
+			label: "a subclass that leaves name at Error",
+			error: new UnnamedError("m"),
+			name: "UnnamedError",
+		},
+		{ label: "a plain Error renamed", error: renamed("AbortError"), name: "AbortError" },
+		{ label: "an anonymous subclass", error: new (class extends Error {})("m"), name: "Error" },
+	])("names $label $name", ({ error, name }) => {
+		expect(loggedError(error, {}).name).toBe(name);
+	});
+});
+
 describe("logUnhandledError redaction", () => {
 	// Every secret name, at the length bound, in each place a secret can stand.
 	const cases = SECRET_NAMES.flatMap((name) => [

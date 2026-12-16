@@ -46,7 +46,9 @@ function describeError(error: unknown, secrets: string[]): ErrorRecord {
 	if (!(error instanceof Error))
 		return { name: "NonError", message: redact(String(error), secrets) };
 	return {
-		name: error.name,
+		// A subclass that leaves `name` at the inherited "Error" (Hono's
+		// `HTTPException` does) is named by its class instead.
+		name: error.name === "Error" ? error.constructor.name || error.name : error.name,
 		message: redact(error.message, secrets),
 		...(error.stack ? { stack: redact(error.stack, secrets) } : {}),
 	};

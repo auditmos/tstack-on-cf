@@ -9,9 +9,16 @@ paths:
 
 `src/db/setup.ts` owns it: `@neondatabase/serverless` over HTTP, passed to the `drizzle-orm/neon-http` adapter (why not Hyperdrive: `docs/decisions/database-driver.md`).
 
-- `src/server.ts` calls `initDatabase()` on every request; it is idempotent and caches `db` per Worker isolate
-- Everything else calls `getDb()`, which throws `InvariantError` if the entry never initialised it
+- `src/server.ts` calls `initDatabase()` on every request; it only records the settings and never throws
+- Everything else calls `getDb()`, which connects on first use and caches `db` per Worker isolate. It throws `InvariantError` if the entry never initialised it
 - Neon's pooler endpoint goes in `DATABASE_HOST` — no pool config in code
+- `connectionString()` (`src/db/connection-string.ts`) is the one builder of the URL, for `setup.ts`, `scripts/seed.ts` and the drizzle configs (they import it by relative path, so it imports nothing from `@/`). It percent-encodes the username and password and appends the host as it is. `connection-string.test.ts` fails if any of them writes a URL itself
+
+## Invalid Settings
+
+An empty setting, a credential that cannot be encoded (a lone surrogate), a string that is not a valid URL, or one `neon()` rejects fails at the **first `getDb()`**, not in `initDatabase()`: an `InvariantError` with a fixed message naming the three variables and holding no value, with no `cause`. So `/api/health/live` still answers 200, `/api/health/ready` answers 503 `disconnected`, and a route that queries answers the generic 500 with one `unhandled_error` record.
+
+Redaction (`logUnhandledError`, and `redactSecrets` in the readiness log) replaces each secret of 8+ characters both as stored and in its `encodeURIComponent` form; shorter secrets in neither. See `docs/decisions/error-handling.md`.
 
 ## No Transactions
 
@@ -25,7 +32,7 @@ DATABASE_USERNAME="neondb_owner"
 DATABASE_PASSWORD="npg_xxx"
 ```
 
-Locally from `.dev.vars`; remote values are set per wrangler env (`docs/release-runbook.md`).
+Locally from `.dev.vars`; remote values are set per wrangler env (`docs/release-runbook.md`). Store them **raw**, never percent-encoded: a `/` or `#` in the password is fine as it is, and `%2F` would be read as the three characters `%2F`.
 
 ## Seeds
 

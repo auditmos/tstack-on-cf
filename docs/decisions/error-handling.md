@@ -1,6 +1,6 @@
 # Decision: one error renderer, services return `Result<T>`, every error body carries `requestId`
 
-**Status:** accepted · **Applies to:** `src/hono/`, `src/core/errors.ts`, `src/core/unhandled-error.ts`, `src/core/middleware/server-fn-errors.ts`, `src/start.tsx`, `biome.json`, `.biome-plugins/`
+**Status:** accepted · **Applies to:** `src/hono/`, `src/core/errors.ts`, `src/core/unhandled-error.ts`, `src/core/middleware/server-fn-errors.ts`, `src/start.tsx`, `src/db/setup.ts`, `src/db/connection-string.ts`, `src/db/health/queries.ts`, `biome.json`, `.biome-plugins/`
 
 ## Decision
 
@@ -58,10 +58,28 @@ this repository:
     `Error` is `{ name: "NonError", message }`, its text found the same way.
   - The values of the Worker's secrets that are 8 or more characters long
     become `[redacted]` in `error.name`, `error.message` and `error.stack`,
-    longest first, before `JSON.stringify`. The names are `SECRET_NAMES`, which
-    `src/secrets-contract.test.ts` keeps equal to `secrets.required` in every
-    block of `wrangler.jsonc`. Nothing else is redacted: the URL, headers and
-    body are never in the record.
+    longest first, before `JSON.stringify`, each as stored and in its
+    `encodeURIComponent` form, the form a connection string carries it in
+    (#51). The bound is on the stored value: a shorter secret is redacted in
+    neither form, though its encoded form may be longer. The names are
+    `SECRET_NAMES`, which `src/secrets-contract.test.ts` keeps equal to
+    `secrets.required` in every block of `wrangler.jsonc`. Nothing else is
+    redacted: the URL, headers and body are never in the record.
+    `redactSecrets` applies the same redaction to the readiness log line
+    (`db health check failed`, `src/db/health/queries.ts`).
+- Invalid database settings fail at the first database use, not before (#51).
+  `initDatabase` only records the settings, so `src/server.ts` has no error
+  handling of its own; `getDb` builds the connection with `connectionString`
+  (`src/db/connection-string.ts`). When a setting is empty, a credential
+  cannot be encoded (a lone surrogate), the string is not a valid URL or
+  `neon()` rejects it, `getDb` throws an `InvariantError` with one fixed
+  message that names `DATABASE_HOST`, `DATABASE_USERNAME` and
+  `DATABASE_PASSWORD` and holds no value. The library's error is dropped, not
+  kept as `cause`: `neon()`'s message is the whole connection string. A request
+  that needs no database (`/api/health/live`) is unaffected; one that does
+  fails through the existing boundaries: `onErrorHandler` and `serverFnErrors`
+  log one `unhandled_error` and answer the generic 500, and `checkDatabase`
+  answers `disconnected`.
 - Server functions have one error boundary of their own (#44, point 8; #47):
   `serverFnErrors` in `src/core/middleware/server-fn-errors.ts`, registered in
   `src/start.tsx` as `functionMiddleware`, so it runs first and wraps every
@@ -176,6 +194,13 @@ reported anything. `src/error-classes.test.ts` was the only real enforcement of
   call to wrap its payload in `JSON.stringify`.
 - **Redact short secret values too.** Rejected. A 4-character username such as
   `neon` would turn every mention of the provider into `[redacted]`.
+- **Pass `neon()`'s error on for invalid settings, as the error or its
+  `cause`** (#51). Rejected. Its message is the whole connection string, and a
+  password under 8 characters would reach the log in clear.
+- **Fail invalid database settings in `src/server.ts`, on every request**
+  (#51). Rejected. `/api/health/live` and every page that needs no database
+  would fail with them, and the entry would need a second place that writes
+  error bodies.
 - **A `try`/`catch` in each server function**, as `listClients` had. Rejected.
   The one a new server function forgets sends a raw database message to the
   browser.
@@ -219,9 +244,11 @@ a branch on every call.
   the error is what ties it to the log.
 - **The adapter depends on Start's plugin order**, which is Start's internal
   choice. The round-trip test fails if an upgrade (#43) changes it.
-- **A secret shorter than 8 characters reaches the log in clear**, and so does
-  any secret not declared in `secrets.required`. Redaction is a net for a
-  driver echoing its credentials, not a guarantee.
+- **A secret shorter than 8 characters reaches the log in clear** when a driver
+  echoes it, and so does any secret not declared in `secrets.required`.
+  Redaction is a net for a driver echoing its credentials, not a guarantee.
+  Invalid database settings never put one in a message: their error is fixed
+  text (#51).
 - **Lint scope has gaps.**
   - `no-raw-throw` does not cover the root `drizzle-*.config.ts` files or
     `scripts/`.

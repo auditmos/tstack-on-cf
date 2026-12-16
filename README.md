@@ -113,6 +113,7 @@ src/
 │   └── middleware/            # Server-function middleware
 ├── db/
 │   ├── setup.ts               # initDatabase / getDb singleton
+│   ├── connection-string.ts   # The one builder of the connection string
 │   ├── index.ts               # Public DB module API
 │   ├── schema.ts              # Re-exports all tables
 │   ├── migrations/dev/        # Drizzle migrations (staging/production on demand)
@@ -219,7 +220,7 @@ points there rather than repeating it.
 
 ### Custom Server Entry (`src/server.ts`)
 
-One fetch handler owns the entire worker: it boots the DB once per isolate, then dispatches to Hono or TanStack Start.
+One fetch handler owns the entire worker: it hands the DB settings to `initDatabase` (the connection is built on first use, once per isolate), then dispatches to Hono or TanStack Start.
 
 ```ts
 import handler from "@tanstack/react-start/server-entry";
@@ -273,6 +274,12 @@ wrangler secret put DATABASE_PASSWORD   --env production
 
 Never commit `DATABASE_*` values to `wrangler.jsonc` — they belong in secrets, not `vars`.
 
+**Store every secret as its raw value, never percent-encoded.** The app encodes `DATABASE_USERNAME` and `DATABASE_PASSWORD` itself when it builds the connection string (`connectionString` in `src/db/connection-string.ts`, used by the Worker, `scripts/seed.ts` and the drizzle configs), so a password with `/`, `#`, `?`, `%`, `@` or a space works as it is. `DATABASE_HOST` goes in as it is, database name and query included.
+
+> **Before deploying this change** (#51): check every environment for a username or password stored percent-encoded as a workaround, such as `p%2Fw` stored for a password whose middle character is a slash. It is now read as the literal characters `%2F` and no longer authenticates. Look for a `%` followed by two hex digits in your `.dev.vars`, `.staging.vars` and `.production.vars` and wherever you keep the values you passed to `wrangler secret put` (Cloudflare will not show a secret back), and store the raw value instead.
+
+Invalid settings (an empty value, or ones that make no valid connection string) fail at the first database use with an error that names the three variables and holds no value: `/api/health/live` still answers 200, `/api/health/ready` answers 503 `disconnected`, and a route that queries answers the generic 500. Logs redact each secret of 8+ characters both raw and percent-encoded.
+
 ## Database (Neon + Drizzle)
 
 The DB module follows the **deep-modules** pattern: every domain has its own folder with a narrow public API.
@@ -285,7 +292,7 @@ src/db/client/
 └── index.ts      # Public re-exports
 ```
 
-- `initDatabase()` is called once per Worker isolate from `src/server.ts`.
+- `initDatabase()` is called on every request from `src/server.ts` and only records the settings; the first `getDb()` connects, once per Worker isolate.
 - Every query calls `getDb()` — never pass the DB as a parameter.
 - Inputs are validated with Zod at the API boundary; mutations use `.returning()` to avoid extra round trips.
 

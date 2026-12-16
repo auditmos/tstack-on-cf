@@ -142,7 +142,26 @@ const VARY_CASES: MergeCase[] = nameForms("Vary").flatMap((name) => [
 		prepared: [[name, "Accept"]],
 		expected: { Vary: "Accept" },
 	},
+	{
+		name: `adds nothing for an empty prepared ${name}`,
+		prepared: [[name, ""]],
+		expected: { Vary: null },
+	},
 	...STORES.flatMap((store): MergeCase[] => [
+		{
+			name: `adds a prepared ${name}: * as one more value (${store})`,
+			context: [["Vary", "Origin"]],
+			store,
+			prepared: [[name, "*"]],
+			expected: { Vary: "Origin, *" },
+		},
+		{
+			name: `keeps the Vary set before when the prepared ${name} is empty (${store})`,
+			context: [["Vary", "Origin"]],
+			store,
+			prepared: [[name, ""]],
+			expected: { Vary: "Origin" },
+		},
 		{
 			name: `adds a prepared ${name} to the Vary set before (${store})`,
 			context: [["Vary", "Origin"]],

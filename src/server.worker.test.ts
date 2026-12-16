@@ -26,11 +26,17 @@ describe("Worker entry dispatch", () => {
 		},
 	);
 
-	it("does not answer an unknown /api path from the application", async () => {
+	it("answers an unknown /api path from the API with the contract's 404 body, not from the application", async () => {
 		const res = await SELF.fetch("https://example.com/api/nope");
 
 		expect(res.status).toBe(404);
 		expect(res.headers.get("x-handled-by")).toBeNull();
+		expect(res.headers.get("content-type")).toBe("application/json");
+		expect(await res.json()).toStrictEqual({
+			error: "Not found",
+			code: "NOT_FOUND",
+			requestId: res.headers.get("x-request-id"),
+		});
 	});
 });
 

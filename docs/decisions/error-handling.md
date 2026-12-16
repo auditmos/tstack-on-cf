@@ -110,14 +110,22 @@ this repository:
     `ReadableStream`. A rejection (`undefined` included), an iterator's throw
     or a stream's error then goes through the handling above, under the
     `requestId`, `method` and `route` read while the boundary ran: the
-    request may be over by the time the source fails. A source reached twice
-    gets one wrapper and logs once; a rejected promise nothing awaits still
-    logs. An async iterable's own properties are walked too. Containers on
-    the way are copied, never changed, and a result with nothing to wrap is
-    returned as the same object. Values, items and chunks arrive as before,
-    in order; cancelling a wrapped stream cancels its source, and ending a
-    wrapped iterator early calls its source's `return`. The walk is
-    `guardDeferred` in `src/core/middleware/guard-deferred.ts`.
+    request may be over by the time the source fails. A delivered value whose
+    walk throws (a getter) is a failure too. A source reached twice gets one
+    wrapper and logs once; a rejected promise nothing awaits still logs. An
+    async iterable's own properties are walked too. Containers on the way are
+    copied, never changed, with the well-known symbols seroval sends
+    (`Symbol.iterator`, `Symbol.asyncIterator`, `Symbol.toStringTag`,
+    `Symbol.isConcatSpreadable`); a result with nothing to wrap is returned
+    as the same object. Values, items and chunks arrive as before, in order:
+    an item that is a promise stays a promise, and items after it still
+    come. Cancelling a wrapped stream cancels its source. A wrapped iterator
+    passes `next`, `return` and `throw` to its source at once, in any state,
+    so ending it early, also by seroval's dispose when Start cancels the
+    response, reaches the source's `return`. The wrapper of an async
+    generator is one too, so a server function or loader on the server can
+    still step it. The walk is `guardDeferred` in
+    `src/core/middleware/guard-deferred.ts`.
   - The walk leaves alone a value inside anything else: a class instance, a
     `Map` key, a `RawStream`, the body of a returned `Response`. Out of its
     reach too: an `Error` returned as a value (the handler chose to return

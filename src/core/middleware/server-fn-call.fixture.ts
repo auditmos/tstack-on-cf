@@ -137,6 +137,12 @@ async function viaStream(stream: unknown): Promise<Read> {
 	expect.fail("the stream closed; expected it to error");
 }
 
+/** The value of an async iterable's first step: its first item, or what it returns when it has none. */
+async function firstStep(iterable: unknown): Promise<Bag> {
+	const step = await (iterable as AsyncIterable<unknown>)[Symbol.asyncIterator]().next();
+	return step.value as Bag;
+}
+
 /** What the source delivers before it fails, in each form that can deliver some. */
 const FIRST = { n: 1, label: "first" };
 
@@ -238,6 +244,50 @@ export const FORMS: [string, Form][] = [
 			},
 			read: (value) => viaStream((value as Bag).stream),
 			before: [FIRST],
+		},
+	],
+	[
+		"an async iterable's item holding a rejected promise: { items } yielding { inner: later }",
+		{
+			result: (failure) => ({
+				items: (async function* () {
+					yield { inner: rejectSoon(failure) };
+				})(),
+			}),
+			read: async (value) => viaPromise((await firstStep((value as Bag).items)).inner),
+			before: [],
+		},
+	],
+	[
+		"an async iterable's return value holding a rejected promise: { items } returning { inner: later }",
+		{
+			result: (failure) => ({
+				items: {
+					[Symbol.asyncIterator]: () => ({
+						next: async () => ({ done: true, value: { inner: rejectSoon(failure) } }),
+					}),
+				},
+			}),
+			read: async (value) => viaPromise((await firstStep((value as Bag).items)).inner),
+			before: [],
+		},
+	],
+	[
+		"a stream chunk holding a rejected promise: { stream } enqueueing { inner: later }",
+		{
+			result: (failure) => ({
+				stream: new ReadableStream({
+					start(controller) {
+						controller.enqueue({ inner: rejectSoon(failure) });
+						controller.close();
+					},
+				}),
+			}),
+			read: async (value) => {
+				const chunk = await ((value as Bag).stream as ReadableStream<Bag>).getReader().read();
+				return viaPromise(chunk.value?.inner);
+			},
+			before: [],
 		},
 	],
 ];

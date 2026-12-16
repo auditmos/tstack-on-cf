@@ -1,13 +1,193 @@
+import { notFound, redirect } from "@tanstack/react-router";
 import type { AnySerializationAdapter } from "@tanstack/react-router/ssr/client";
 import { createDefaultSerovalPlugins, makeSerovalPlugin } from "@tanstack/react-router/ssr/client";
 import { fromCrossJSON, toCrossJSONAsync } from "seroval";
-import { vi } from "vitest";
+import { type MockInstance, vi } from "vitest";
 import { AppError } from "@/core/errors";
-import { appErrorAdapter } from "./server-fn-errors";
+import { appErrorAdapter, serverFnErrors } from "./server-fn-errors";
+
+const DATABASE_PASSWORD = "s3cr3t-pass-123";
+const CF_RAY = "8f1c2a3b4d5e6f70-WAW";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+const headers = vi.hoisted(() => ({ values: {} as Record<string, string> }));
 
 // Server-only modules the middleware reads; neither resolves in Node.
-vi.mock("cloudflare:workers", () => ({ env: {} }));
-vi.mock("@tanstack/react-start/server", () => ({ getRequestHeader: vi.fn() }));
+vi.mock("cloudflare:workers", () => ({ env: { DATABASE_PASSWORD: "s3cr3t-pass-123" } }));
+vi.mock("@tanstack/react-start/server", () => ({
+	getRequestHeader: (name: string) => headers.values[name.toLowerCase()],
+}));
+
+type ServerOptions = Parameters<NonNullable<typeof serverFnErrors.options.server>>[0];
+
+/**
+ * Runs `serverFnErrors` as Start does for the server function `name` (no
+ * `serverFnMeta` at all when `null`), with `next` standing for the rest of the chain.
+ */
+function runBoundary(
+	next: () => Promise<unknown>,
+	name: string | null = "listClients",
+): Promise<unknown> {
+	const server = serverFnErrors.options.server;
+	if (!server) throw new TypeError("serverFnErrors has no server function");
+	const options = {
+		data: undefined,
+		context: {},
+		next,
+		method: "GET",
+		serverFnMeta: name === null ? undefined : { id: "fn-id", name, filename: "src/core/fn.ts" },
+		signal: new AbortController().signal,
+	};
+	return Promise.resolve(server(options as unknown as ServerOptions));
+}
+
+/** The value `runBoundary` rejects with; fails the test when it resolves. */
+async function thrownBy(next: () => Promise<unknown>, name?: string | null): Promise<unknown> {
+	try {
+		await runBoundary(next, name);
+	} catch (error) {
+		return error;
+	}
+	expect.fail("serverFnErrors resolved; expected it to throw");
+}
+
+function throwing(value: unknown): () => Promise<never> {
+	return async () => {
+		throw value;
+	};
+}
+
+let errorSpy: MockInstance<typeof console.error>;
+
+beforeEach(() => {
+	headers.values = { "cf-ray": CF_RAY };
+	errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+	errorSpy.mockRestore();
+});
+
+/** The one record `console.error` was called with. */
+function loggedRecord(): Record<string, unknown> {
+	expect(errorSpy).toHaveBeenCalledTimes(1);
+	const [raw] = errorSpy.mock.calls[0] ?? [];
+	return JSON.parse(raw as string) as Record<string, unknown>;
+}
+
+describe("serverFnErrors", () => {
+	it("returns what the rest of the chain returns when nothing throws", async () => {
+		const result = { result: ["a client"], context: {} };
+		await expect(runBoundary(async () => result)).resolves.toBe(result);
+		expect(errorSpy).not.toHaveBeenCalled();
+	});
+
+	it("rethrows an AppError unchanged but for requestId, the request's cf-ray, and logs nothing", async () => {
+		const appError = new AppError("Email already exists", "CONFLICT", 409, "email");
+		const thrown = await thrownBy(throwing(appError));
+		expect(thrown).toBe(appError);
+		expect(thrown).toMatchObject({
+			message: "Email already exists",
+			code: "CONFLICT",
+			status: 409,
+			field: "email",
+			requestId: CF_RAY,
+		});
+		expect(errorSpy).not.toHaveBeenCalled();
+	});
+
+	it("replaces anything else with a 500 INTERNAL AppError and logs it once, redacted", async () => {
+		const dbError = new Error(`Failed query: select … params: ${DATABASE_PASSWORD}`);
+		const thrown = await thrownBy(throwing(dbError));
+
+		expect(thrown).toBeInstanceOf(AppError);
+		expect(thrown).toMatchObject({
+			message: "Internal server error",
+			code: "INTERNAL",
+			status: 500,
+			requestId: CF_RAY,
+		});
+		const appError = thrown as AppError;
+		expect(appError.field).toBeUndefined();
+		expect(appError.cause).toBeUndefined();
+		const own = JSON.stringify({ ...appError, message: appError.message, stack: appError.stack });
+		expect(own).not.toContain("Failed query");
+		expect(own).not.toContain(DATABASE_PASSWORD);
+
+		const record = loggedRecord();
+		expect(record).toMatchObject({
+			message: "unhandled_error",
+			requestId: CF_RAY,
+			method: "GET",
+			route: "serverFn:listClients",
+			error: { name: "Error", message: "Failed query: select … params: [redacted]" },
+		});
+		expect(JSON.stringify(record)).not.toContain(DATABASE_PASSWORD);
+	});
+
+	it("sends the client neither the SQL nor the password", async () => {
+		const thrown = await thrownBy(
+			throwing(new Error(`Failed query: params: ${DATABASE_PASSWORD}`)),
+		);
+		const plugins = [makeSerovalPlugin(appErrorAdapter), ...createDefaultSerovalPlugins()];
+		const wire = JSON.stringify(await toCrossJSONAsync(thrown, { refs: new Map(), plugins }));
+		expect(wire).toContain("Internal server error");
+		expect(wire).not.toContain("Failed query");
+		expect(wire).not.toContain(DATABASE_PASSWORD);
+	});
+
+	it("names the route after the server function, serverFn:unknown when Start gives no name", async () => {
+		await thrownBy(throwing(new Error("boom")), "examplefunction");
+		expect(loggedRecord().route).toBe("serverFn:examplefunction");
+		errorSpy.mockClear();
+
+		await expect(runBoundary(throwing(new Error("boom")), null)).rejects.toBeInstanceOf(AppError);
+		expect(loggedRecord().route).toBe("serverFn:unknown");
+	});
+
+	it("without a cf-ray header uses one UUID for the thrown error and the record", async () => {
+		headers.values = {};
+		const thrown = (await thrownBy(throwing(new Error("boom")))) as AppError;
+		expect(thrown.requestId).toMatch(UUID);
+		expect(loggedRecord().requestId).toBe(thrown.requestId);
+	});
+
+	it("without a cf-ray header gives a passing AppError a UUID too", async () => {
+		headers.values = {};
+		const thrown = (await thrownBy(
+			throwing(new AppError("Not found", "NOT_FOUND", 404)),
+		)) as AppError;
+		expect(thrown.requestId).toMatch(UUID);
+		expect(errorSpy).not.toHaveBeenCalled();
+	});
+
+	it("logs a thrown string as NonError and replaces it like any other non-AppError", async () => {
+		const thrown = await thrownBy(throwing("boom"));
+		expect(thrown).toBeInstanceOf(AppError);
+		expect(thrown).toMatchObject({
+			message: "Internal server error",
+			code: "INTERNAL",
+			status: 500,
+		});
+		expect(loggedRecord()).toMatchObject({
+			requestId: CF_RAY,
+			route: "serverFn:listClients",
+			error: { name: "NonError", message: "boom" },
+		});
+	});
+
+	it.each([
+		["a redirect", () => redirect({ to: "/" })],
+		["a notFound", () => notFound()],
+		["a Response", () => new Response(null, { status: 204 })],
+	])("passes %s through unchanged and logs nothing", async (_label, make) => {
+		const value = make();
+		const thrown = await thrownBy(throwing(value));
+		expect(thrown).toBe(value);
+		expect(thrown).not.toHaveProperty("requestId");
+		expect(errorSpy).not.toHaveBeenCalled();
+	});
+});
 
 /**
  * Serializes `value` the way Start's server-function handler sends an error

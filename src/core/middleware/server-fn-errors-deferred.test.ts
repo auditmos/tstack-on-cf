@@ -63,33 +63,35 @@ async function callServerFn(value: unknown, name = "listClients"): Promise<Retur
 /**
  * Sends what the boundary returned as Start's server-function handler does
  * (`toCrossJSONStream` of `{ result, error, context }`, the app's adapters
- * ahead of the router's plugins) and reads it back as Start's client does.
- * Resolves once every promise, iterable and stream in it has settled, with
- * the records as sent and the `result` the client reads.
+ * ahead of the router's plugins) and reads it back as Start's client does,
+ * each record as it is sent, with one `refs` map. `client` is the `result` the
+ * client reads; `wire` resolves with every record sent, once every promise,
+ * iterable and stream in it has settled.
  */
-async function overTheWire(returned: Returned): Promise<{ wire: string; client: unknown }> {
+function overTheWire(returned: Returned): { client: unknown; wire: Promise<string> } {
 	const plugins = [makeSerovalPlugin(appErrorAdapter), ...createDefaultSerovalPlugins()];
 	const records: string[] = [];
-	await new Promise<void>((resolve, reject) => {
+	const options = { refs: new Map(), plugins };
+	let root: { result: unknown } | undefined;
+	const wire = new Promise<string>((resolve, reject) => {
 		toCrossJSONStream(
 			{ result: returned.result, error: returned.error, context: {} },
 			{
 				refs: new Map(),
 				plugins,
 				onParse: (node) => {
-					records.push(JSON.stringify(node));
+					const record = JSON.stringify(node);
+					records.push(record);
+					const read = fromCrossJSON(JSON.parse(record), options) as { result: unknown };
+					root ??= read;
 				},
-				onDone: resolve,
+				onDone: () => resolve(records.join("\n")),
 				onError: reject,
 			},
 		);
 	});
-	const options = { refs: new Map(), plugins };
-	const [first, ...rest] = records;
-	if (first === undefined) throw new TypeError("nothing was sent");
-	const root = fromCrossJSON(JSON.parse(first), options) as { result: unknown };
-	for (const record of rest) fromCrossJSON(JSON.parse(record), options);
-	return { wire: records.join("\n"), client: root.result };
+	if (root === undefined) throw new TypeError("nothing was sent at once");
+	return { client: root.result, wire };
 }
 
 /** A promise that rejects with `failure` on the next timer tick. */
@@ -128,6 +130,19 @@ async function viaIterable(iterable: unknown): Promise<Read> {
 		return { before, failure };
 	}
 	expect.fail("the iterable finished; expected it to throw");
+}
+
+async function viaStream(stream: unknown): Promise<Read> {
+	const reader = (stream as ReadableStream<unknown>).getReader();
+	const before: unknown[] = [];
+	try {
+		for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+			before.push(chunk.value);
+		}
+	} catch (failure) {
+		return { before, failure };
+	}
+	expect.fail("the stream closed; expected it to error");
 }
 
 /** What the source delivers before it fails, in each form that can deliver some. */
@@ -203,6 +218,26 @@ const FORMS: [string, Form][] = [
 			before: [FIRST],
 		},
 	],
+	[
+		"a ReadableStream that enqueues once, then errors: { stream }",
+		{
+			result: (failure) => {
+				let pulls = 0;
+				return {
+					stream: new ReadableStream({
+						async pull(controller) {
+							pulls++;
+							if (pulls === 1) return controller.enqueue(FIRST);
+							await new Promise((resolve) => setTimeout(resolve, 1));
+							controller.error(failure);
+						},
+					}),
+				};
+			},
+			read: (client) => viaStream((client as Bag).stream),
+			before: [FIRST],
+		},
+	],
 ];
 
 /** Each value a source can fail with: an `Error`, then what is not one. */
@@ -240,11 +275,12 @@ describe("serverFnErrors on a failure the result delivers after the handler retu
 	it.each(ROWS)(
 		"%s, failing with %s: the client reads the 500 INTERNAL AppError, never the message, and one record is logged",
 		async (_form, _label, { result, read, before }, failure) => {
-			const { wire, client } = await overTheWire(await callServerFn(result(failure)));
-
-			expect(wire).not.toContain("Failed query");
-			expect(wire).not.toContain(DATABASE_PASSWORD);
+			const { client, wire } = overTheWire(await callServerFn(result(failure)));
 			const got = await read(client);
+			const sent = await wire;
+
+			expect(sent).not.toContain("Failed query");
+			expect(sent).not.toContain(DATABASE_PASSWORD);
 			expect(got.before).toEqual(before);
 			expect(got.failure).toBeInstanceOf(AppError);
 			expect(got.failure).toMatchObject({

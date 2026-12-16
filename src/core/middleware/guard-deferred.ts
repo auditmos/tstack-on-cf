@@ -29,7 +29,7 @@ interface Container {
 	entries: [key: unknown, value: unknown][];
 }
 
-type SourceKind = "thenable" | "iterable";
+type SourceKind = "thenable" | "stream" | "iterable";
 
 /** The containers reached from a root: each one's slots, the sources they hold, who holds whom. */
 interface Scan {
@@ -121,6 +121,8 @@ function isObject(value: unknown): value is object {
 
 function sourceKind(value: object): SourceKind | undefined {
 	if (typeof (value as { then?: unknown }).then === "function") return "thenable";
+	// Before the async iterable: a stream is one too, where the runtime has that.
+	if (typeof ReadableStream !== "undefined" && value instanceof ReadableStream) return "stream";
 	if (typeof (value as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === "function") {
 		return "iterable";
 	}
@@ -194,9 +196,38 @@ function wrap(source: object, kind: SourceKind, session: Session): unknown {
 	const wrapper =
 		kind === "thenable"
 			? guardThenable(source as PromiseLike<unknown>, session)
-			: guardIterable(source as AsyncIterable<unknown>, session);
+			: kind === "stream"
+				? guardStream(source as ReadableStream<unknown>, session)
+				: guardIterable(source as AsyncIterable<unknown>, session);
 	session.wrappers.set(source, wrapper);
 	return wrapper;
+}
+
+/**
+ * A stream of `source`'s chunks, each walked, read only as its own reader
+ * reads (no chunk is buffered ahead); its error becomes `onFailure`'s answer,
+ * and cancelling it cancels `source`.
+ */
+function guardStream(source: ReadableStream<unknown>, session: Session): ReadableStream<unknown> {
+	let reader: ReadableStreamDefaultReader<unknown> | undefined;
+	return new ReadableStream(
+		{
+			async pull(controller) {
+				let chunk: ReadableStreamReadResult<unknown>;
+				try {
+					reader ??= source.getReader();
+					chunk = await reader.read();
+				} catch (failure) {
+					controller.error(session.onFailure(failure));
+					return;
+				}
+				if (chunk.done) controller.close();
+				else controller.enqueue(walk(chunk.value, session));
+			},
+			cancel: (reason) => (reader ?? source).cancel(reason),
+		},
+		{ highWaterMark: 0 },
+	);
 }
 
 /**

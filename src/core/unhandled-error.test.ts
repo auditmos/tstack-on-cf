@@ -45,6 +45,50 @@ function renamed(name: string): Error {
 	return error;
 }
 
+describe("logUnhandledError record", () => {
+	it("logs a thrown string as a NonError with the context it was given", () => {
+		const { record } = logged("boom", {});
+
+		expect(record).toEqual({
+			message: "unhandled_error",
+			requestId: "r1",
+			method: "GET",
+			route: "serverFn:example",
+			error: { name: "NonError", message: "boom" },
+		});
+	});
+
+	it.each([
+		{ label: "a number", value: 42, message: "42" },
+		{ label: "undefined", value: undefined, message: "undefined" },
+		{ label: "null", value: null, message: "null" },
+		{ label: "a plain object", value: { a: 1 }, message: "[object Object]" },
+		{
+			label: "an object without a prototype",
+			value: Object.create(null),
+			message: "[object Object]",
+		},
+	])("logs $label as a NonError of its String() form", ({ value, message }) => {
+		expect(loggedError(value, {})).toEqual({ name: "NonError", message });
+	});
+
+	it("logs an Error's stack", () => {
+		const error = loggedError(new Error("m"), {});
+
+		expect(error.stack).toEqual(expect.stringContaining("Error: m\n"));
+	});
+
+	it.each([
+		["undefined", undefined],
+		["empty", ""],
+	])("leaves the stack out, not empty, when an Error's stack is %s", (_label, stack) => {
+		const error = new Error("m");
+		error.stack = stack;
+
+		expect(loggedError(error, {})).toEqual({ name: "Error", message: "m" });
+	});
+});
+
 describe("logUnhandledError error name", () => {
 	// `name`, except where a subclass left it at the inherited "Error" (Hono's
 	// HTTPException does): then the class's own name says more.

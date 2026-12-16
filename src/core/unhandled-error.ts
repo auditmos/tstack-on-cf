@@ -41,10 +41,20 @@ function redact(text: string, secrets: string[]): string {
 	return out;
 }
 
+/** `String(value)`, or its tag when it cannot become a string (`Object.create(null)`), so logging never throws. */
+function describeValue(value: unknown): string {
+	try {
+		return String(value);
+	} catch {
+		return Object.prototype.toString.call(value);
+	}
+}
+
 /** Redacted before `JSON.stringify`: a secret with a `"` or `\` would no longer match once escaped. */
 function describeError(error: unknown, secrets: string[]): ErrorRecord {
-	if (!(error instanceof Error))
-		return { name: "NonError", message: redact(String(error), secrets) };
+	if (!(error instanceof Error)) {
+		return { name: "NonError", message: redact(describeValue(error), secrets) };
+	}
 	return {
 		// A subclass that leaves `name` at the inherited "Error" (Hono's
 		// `HTTPException` does) is named by its class instead.

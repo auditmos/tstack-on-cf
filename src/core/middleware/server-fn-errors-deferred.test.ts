@@ -219,6 +219,16 @@ const FORMS: [string, Form][] = [
 		},
 	],
 	[
+		"a promise in a property of an async iterable: { items } holding { total: later }",
+		{
+			result: (failure) => ({
+				items: Object.assign((async function* () {})(), { total: rejectSoon(failure) }),
+			}),
+			read: (client) => viaPromise(((client as Bag).items as Bag).total),
+			before: [],
+		},
+	],
+	[
 		"a ReadableStream that enqueues once, then errors: { stream }",
 		{
 			result: (failure) => {

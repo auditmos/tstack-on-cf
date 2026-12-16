@@ -231,12 +231,17 @@ function guardStream(source: ReadableStream<unknown>, session: Session): Readabl
 }
 
 /**
- * An async iterable over what `source` yields, its own enumerable properties
- * copied as they are. Each iterator it makes starts one of `source` (lazily,
- * as `source`'s would).
+ * An async iterable over what `source` yields, with `source`'s own enumerable
+ * properties, walked. Each iterator it makes starts one of `source` (lazily,
+ * as `source`'s would). It is registered as `source`'s wrapper before the
+ * properties are walked, so a property leading back to `source` gets it.
  */
 function guardIterable(source: AsyncIterable<unknown>, session: Session): AsyncIterable<unknown> {
-	return { ...source, [Symbol.asyncIterator]: () => guardIterator(source, session) };
+	const wrapper = { [Symbol.asyncIterator]: () => guardIterator(source, session) };
+	session.wrappers.set(source, wrapper);
+	const properties = walk(Object.fromEntries(Object.entries(source)), session) as object;
+	for (const [key, value] of Object.entries(properties)) put(wrapper, "object", key, value);
+	return wrapper;
 }
 
 /**

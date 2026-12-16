@@ -63,5 +63,5 @@ export const onErrorHandler: ErrorHandler<{ Bindings: Env }> = async (err, c) =>
 			requestId,
 		}),
 	);
-	return c.json({ error: "Internal server error", requestId }, 500);
+	return c.json({ error: "Internal server error", code: "INTERNAL", requestId }, 500);
 };

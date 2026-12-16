@@ -96,6 +96,7 @@ describe("apiHono global error handler", () => {
 			expect(res.status).toBe(500);
 			expect(await res.json()).toEqual({
 				error: "Internal server error",
+				code: "INTERNAL",
 				requestId: res.headers.get("x-request-id"),
 			});
 		} finally {

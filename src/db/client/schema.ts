@@ -2,10 +2,10 @@ import { z } from "zod";
 
 // Domain model
 const ClientSchema = z.object({
-	id: z.string().uuid(),
+	id: z.uuid(),
 	name: z.string(),
 	surname: z.string(),
-	email: z.string().email(),
+	email: z.email(),
 });
 export type Client = z.infer<typeof ClientSchema>;
 
@@ -13,7 +13,7 @@ export type Client = z.infer<typeof ClientSchema>;
 export const ClientCreateRequestSchema = z.object({
 	name: z.string().min(1, "Name is required").max(30),
 	surname: z.string().min(1, "Surname is required").max(30),
-	email: z.string().email("Invalid email format"),
+	email: z.email("Invalid email format"),
 });
 export type ClientCreateInput = z.infer<typeof ClientCreateRequestSchema>;
 
@@ -22,7 +22,7 @@ export const ClientUpdateRequestSchema = z
 	.object({
 		name: z.string().min(1).max(30).optional(),
 		surname: z.string().min(1).max(30).optional(),
-		email: z.string().email().optional(),
+		email: z.email().optional(),
 	})
 	.refine((data) => data.name || data.surname || data.email, {
 		message: "At least one field is required",
@@ -52,5 +52,5 @@ export type ClientListResponse = z.infer<typeof ClientListResponseSchema>;
 
 // Params
 export const IdParamSchema = z.object({
-	id: z.string().uuid("Invalid ID format"),
+	id: z.uuid("Invalid ID format"),
 });

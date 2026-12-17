@@ -17,10 +17,19 @@ export interface UnhandledErrorContext {
 	route: string;
 }
 
+/** An error's `cause`, one level deep and without a stack. */
+interface CauseRecord {
+	name: string;
+	message: string;
+	/** The cause's `code` when it is a string: a Postgres SQLSTATE such as `23505`. */
+	code?: string;
+}
+
 interface ErrorRecord {
 	name: string;
 	message: string;
 	stack?: string;
+	cause?: CauseRecord;
 }
 
 /**
@@ -196,6 +205,26 @@ function errorName(error: Error): string {
 }
 
 /**
+ * The error's `cause`, where Drizzle keeps the database's reason: its own
+ * message holds only the SQL. `name` and `message` are found and redacted as
+ * the error's own, `code` kept when it is a string; one level deep, no stack.
+ * `undefined` when there is none (Drizzle sets `cause: undefined`) or its read throws.
+ */
+function describeCause(error: Error, secrets: string[]): CauseRecord | undefined {
+	const cause = readField(error, "cause");
+	if (cause === undefined) return undefined;
+	if (!isError(cause)) {
+		return { name: "NonError", message: redactLogged(describeValue(cause), secrets) };
+	}
+	const code = readField(cause, "code");
+	return {
+		name: redactLogged(errorName(cause), secrets),
+		message: redactLogged(describeValue(readField(cause, "message")), secrets),
+		...(typeof code === "string" ? { code } : {}),
+	};
+}
+
+/**
  * Redacted before `JSON.stringify`: a secret with a `"` or `\` would no longer
  * match once escaped. A failed query's parameters go too; the stack keeps its
  * frames (`stackParamSpans`), found with the message as it was read.
@@ -207,10 +236,12 @@ function describeError(error: unknown, secrets: string[]): ErrorRecord {
 	const stack = nonEmptyString(readField(error, "stack"));
 	const name = errorName(error);
 	const message = describeValue(readField(error, "message"));
+	const cause = describeCause(error, secrets);
 	return {
 		name: redactLogged(name, secrets),
 		message: redactLogged(message, secrets),
 		...(stack ? { stack: redact(stack, secrets, stackParamSpans(stack, message)) } : {}),
+		...(cause ? { cause } : {}),
 	};
 }
 

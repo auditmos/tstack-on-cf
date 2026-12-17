@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { notFound, redirect } from "@tanstack/react-router";
 import type { AnySerializationAdapter } from "@tanstack/react-router/ssr/client";
 import { createDefaultSerovalPlugins, makeSerovalPlugin } from "@tanstack/react-router/ssr/client";
+import { DrizzleQueryError } from "drizzle-orm/errors";
 import { fromCrossJSON, toCrossJSONAsync } from "seroval";
 import { type MockInstance, vi } from "vitest";
 import { AppError } from "@/core/errors";
@@ -135,6 +136,19 @@ describe("serverFnErrors", () => {
 			error: { name: "Error", message: "Failed query: select … params: [redacted]" },
 		});
 		expect(JSON.stringify(record)).not.toContain(DATABASE_PASSWORD);
+	});
+
+	it("logs a failed query's cause, the database's reason and SQLSTATE, redacted", async () => {
+		const cause = Object.assign(new Error(`password ${DATABASE_PASSWORD} rejected`), {
+			name: "NeonDbError",
+			code: "28P01",
+		});
+		await thrownBy(chainThrowing(new DrizzleQueryError("select 1", [], cause)));
+
+		expect(loggedRecord().error).toMatchObject({
+			name: "DrizzleQueryError",
+			cause: { name: "NeonDbError", message: "password [redacted] rejected", code: "28P01" },
+		});
 	});
 
 	it("sends the client neither the SQL nor the password", async () => {

@@ -1,14 +1,9 @@
+// Runs under tsx in Node: every import is by relative path, and none may reach
+// `cloudflare:workers`.
+import { InvariantError } from "../src/core/errors";
+import { describeLoggedError } from "../src/core/unhandled-error";
 import { clients } from "../src/db/client/table";
 import { connectDatabase } from "../src/db/connection-string";
-
-const host = process.env.DATABASE_HOST;
-const username = process.env.DATABASE_USERNAME;
-const password = process.env.DATABASE_PASSWORD;
-
-if (!host || !username || !password) {
-	console.error("Missing required DATABASE_* environment variables");
-	process.exit(1);
-}
 
 const sampleClients = [
 	{ name: "John", surname: "Smith", email: "john.smith@example.com" },
@@ -23,7 +18,13 @@ const sampleClients = [
 	{ name: "Hannah", surname: "Montana", email: "hannah.montana@example.com" },
 ];
 
-async function seed() {
+async function seed(): Promise<void> {
+	const host = process.env.DATABASE_HOST;
+	const username = process.env.DATABASE_USERNAME;
+	const password = process.env.DATABASE_PASSWORD;
+	if (!host || !username || !password) {
+		throw new InvariantError("Missing required DATABASE_* environment variables");
+	}
 	const db = connectDatabase({ host, username, password });
 
 	console.log("Seeding database...");
@@ -32,7 +33,11 @@ async function seed() {
 	process.exit(0);
 }
 
-seed().catch((err) => {
-	console.error("Seed failed:", err);
+// One line, as the Worker's records are (#44, point 6): never the raw error,
+// whose message can hold the SQL, its parameters or a credential.
+seed().catch((error: unknown) => {
+	console.error(
+		JSON.stringify({ message: "seed_failed", error: describeLoggedError(error, process.env) }),
+	);
 	process.exit(1);
 });

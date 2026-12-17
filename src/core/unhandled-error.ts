@@ -247,6 +247,15 @@ function describeError(error: unknown, secrets: string[]): ErrorRecord {
 }
 
 /**
+ * The record's `error` for `error`, redacted with `env`'s secrets, for a line
+ * written outside the Worker (the seed script's `seed_failed`, with
+ * `process.env`). Never throws.
+ */
+export function describeLoggedError(error: unknown, env: unknown): ErrorRecord {
+	return describeError(error, secretValues(env));
+}
+
+/**
  * The one log line of a health check that caught a failure rather than letting
  * it propagate (#44, point 6, as amended on 2026-12-17):
  * `{ message: "health_check_failed", check, error }`, `check` naming what

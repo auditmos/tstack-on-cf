@@ -461,7 +461,7 @@ const clientsEndpoint = createHono(requireApiKey);
 
 Attach it per endpoint, or on the `createHono()` call in `src/hono/api.ts` to cover every mounted route at once. Existing call sites are untouched — `createHono()` with no arguments is exactly what it was, an unauthenticated endpoint.
 
-Hono's own middleware works here too: `createHono(bearerAuth({ token: … }))` throws an `HTTPException`, which `onErrorHandler` renders as `{ error: "Unauthorized", code: "UNAUTHORIZED", requestId }` with the 401's `WWW-Authenticate` header intact. Put middleware you write in `src/hono/middleware/`, and make it throw rather than `return c.json(...)` — a returned body skips `onErrorHandler` and loses its `requestId`, so the `no-middleware-json-response` Biome plugin fails lint on it.
+Hono's own middleware works here too: `createHono(bearerAuth({ token: … }))` throws an `HTTPException`, which `onErrorHandler` renders as `{ error: "Unauthorized", code: "UNAUTHORIZED", requestId }` with the 401's `WWW-Authenticate` header intact. Put middleware you write in `src/hono/middleware/`, and make it throw rather than `return c.json(...)` — a returned body skips `onErrorHandler` and loses its `requestId`, so the `no-middleware-json-response` Biome plugin fails lint on it, and on `c.text`, `c.body`, `c.html` and `c.newResponse`.
 
 **Before you deploy:**
 
@@ -495,12 +495,12 @@ export function unwrap<T>(result: Result<T>): T { /* data, or throws result.erro
 export function isUniqueViolation(error: unknown): boolean { /* ... */ }
 ```
 
-- Use `AppError` for known, recoverable failures.
+- Use `AppError` for known, recoverable failures, with a status from 400 to 599. Any other status is a wiring mistake, logged and answered as the generic 500.
 - Services in `src/hono/services/` return `Result<T>` for the failures their caller should expect; handlers `unwrap` it, so `onErrorHandler` stays the API's one error renderer.
 - Middleware throws `AppError` or Hono's `HTTPException`; it never returns error JSON.
 - Use `InvariantError` for states that mean the code is wrong — it becomes a logged generic 500, and its message never reaches the client.
 - On the client, turn a failed response into an `ApiError` with `toApiError(res, fallback)`; it keeps the API's status, code, field and `requestId`. The clients form shows that id as "Reference" under a whole-form error, so a user can quote it.
-- Never throw a bare `Error`: the `no-raw-throw` Biome plugin fails lint on `throw new Error(` anywhere in `src/` outside tests. The `no-then-chains` plugin rejects `.then()` chains in favour of `await`.
+- Never throw a bare `Error`: the `no-raw-throw` Biome plugin fails lint on `throw new Error(…)` or `throw Error(…)`, with any arguments, and on a built-in subclass such as `TypeError`, anywhere in `src/` outside tests. The `no-error-subclass` plugin fails it on a class extending `Error` outside `src/core/errors.ts`, and `noConsole` on a `console` call in app source. The `no-then-chains` plugin rejects `.then()` chains in favour of `await`.
 - Check `error.cause.code` (not `error.message`) when inspecting Drizzle errors — the raw Postgres code lives on `cause`. `isUniqueViolation()` is the idiomatic way to detect `23505` conflicts.
 - Unexpected errors propagate to the one error boundary of their side, which logs them once with the request's `requestId` and answers "Internal server error": `onErrorHandler` in the API, `serverFnErrors` in a server function.
 - A server function throws `AppError` for an expected failure, validates its input with `parseRequest`, and has no `try`/`catch` of its own. `serverFnErrors`, registered in `src/start.tsx`, sets the error's `requestId`; `appErrorAdapter` brings it to the browser as an `AppError` with its `code`, `status`, `field` and `requestId`. A thrown `redirect()`, `notFound()` or `Response` passes unchanged.

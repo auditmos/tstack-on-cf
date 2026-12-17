@@ -1,6 +1,6 @@
 # Decision: one error renderer, services return `Result<T>`, every error body carries `requestId`
 
-**Status:** accepted · **Applies to:** `src/hono/`, `src/core/errors.ts`, `src/core/unhandled-error.ts`, `src/core/middleware/server-fn-errors.ts`, `src/start.tsx`, `src/db/setup.ts`, `src/db/connection-string.ts`, `src/db/health/queries.ts`, `biome.json`, `.biome-plugins/`
+**Status:** accepted · **Applies to:** `src/hono/`, `src/core/errors.ts`, `src/core/unhandled-error.ts`, `src/core/middleware/server-fn-errors.ts`, `src/start.tsx`, `src/db/setup.ts`, `src/db/connection-string.ts`, `src/db/health/queries.ts`, `src/components/default-catch-boundary.tsx`, `biome.json`, `.biome-plugins/`
 
 ## Decision
 
@@ -9,7 +9,8 @@ this repository:
 
 - `requestId()` from `hono/request-id` runs first on every `/api/*` request. It
   keeps a caller's well-formed `X-Request-Id`, else uses Cloudflare's `cf-ray`,
-  else a UUID, and echoes it as `X-Request-Id`.
+  else a UUID, and echoes it as `X-Request-Id`. `catchNonError` runs right
+  after it (below).
 - `onErrorHandler` (`src/hono/middleware/error-handler.ts`) is the only code
   that writes an error body, and every body carries `code` and `requestId`.
   The body follows the error contract shared by the four Cloudflare templates,
@@ -46,9 +47,30 @@ this repository:
     saas-on-cf, hono-on-cf) build this body the same way;
   - anything else is logged and becomes a generic 500,
     `{ error: "Internal server error", code: "INTERNAL", requestId }`.
-  An `AppError` is never logged, whatever its status: it is a deliberate answer.
-  The owner confirmed this for all four templates on 2026-12-17, a 5xx
-  `AppError` included.
+
+  An `AppError` whose status is an integer from 400 to 599 is never logged, a
+  5xx included: it is a deliberate answer. The owner confirmed this for all
+  four templates on 2026-12-17.
+- **(2026-12-17)** An `AppError` whose status is not an integer from 400 to
+  599 (e.g. 600, 200, 302) is a wiring mistake, like an `InvariantError`: the
+  renderer logs the record and answers the generic 500 `INTERNAL`. In
+  TanStack Start, the server-function middleware does the same (it lets
+  through only an `AppError` with a 400–599 status). Both read the rule from
+  `isAnswerableAppError` in `src/core/errors.ts`. Until then the renderer
+  handed `c.json` any status: a 200 or a 302 carried the error body under a
+  success or redirect status, and a 600 made the `Response` constructor
+  throw, so the record named a `RangeError`, not the `AppError`.
+- **(2026-12-17)** A thrown value that is not an `Error` is logged with
+  `error: { name: "NonError", message }` (its text, redacted) and answered as
+  the generic 500. Hono passes only an `Error` to `onError`, so in the Hono
+  templates a middleware in `error-handler.ts`, registered right after
+  `requestId()`, hands such a value to the renderer. Here it is
+  `catchNonError`, registered in `src/hono/api.ts`. It sets `c.res` rather
+  than returning the answer, because Hono drops a returned response once one
+  is set, so a value thrown after `next()` is answered too. Until then such a
+  value escaped `apiHono.fetch`: Cloudflare answered its own 500, without
+  `requestId`, and nothing was logged. `serverFnErrors` already handled any
+  thrown value.
 - Every 404 that Hono answers itself (#53) is the contract's body: no route
   matches (an unknown path, the bare `/api`, a wrong method, a trailing
   slash), or a handler calls `c.notFound()`. `apiHono.notFound` hands
@@ -113,6 +135,13 @@ this repository:
     (`db health check failed`, `src/db/health/queries.ts`) the record's
     `error.message`, found and redacted the same way, parameters included,
     so the check never throws on an error whose `message` is not a string.
+  - No component logs (2026-12-17). `DefaultCatchBoundary`, the root
+    `errorComponent`, also renders on the server for a loader that fails
+    during SSR, and its `console.error(error)` wrote a line there that was
+    neither JSON nor redacted; it now logs nothing, as saas-on-cf's does.
+    `src/core/structured-logging.test.ts` requires `JSON.stringify` in every
+    console call in `core/`, `hono/`, `db/`, `server.ts`, `components/` and
+    `routes/`.
 - Invalid database settings fail at the first database use, not before (#51).
   `initDatabase` only records the settings, so `src/server.ts` has no error
   handling of its own; `getDb` opens the connection with `connectDatabase`
@@ -132,7 +161,9 @@ this repository:
   `serverFnErrors` in `src/core/middleware/server-fn-errors.ts`, registered in
   `src/start.tsx` as `functionMiddleware`, so it runs first and wraps every
   server function's handler, validators and later middleware.
-  - An `AppError` passes, with `requestId` set. It is not logged.
+  - An `AppError` whose status is an integer from 400 to 599 passes, with
+    `requestId` set. It is not logged. One with any other status is a wiring
+    mistake, handled as anything else below (2026-12-17).
   - A `redirect()`, a `notFound()` or a `Response` passes unchanged: Start
     throws these on purpose, for navigation.
   - Anything else, an `Error` or a value that is not one, is logged once with
@@ -250,14 +281,36 @@ this repository:
   any other code. A domain code may join them when a client must branch on
   it; a core code is never renamed. `AppError`, `InvariantError` and
   `ApiError`, all in `src/core/errors.ts`, are the only classes in app source
-  that extend `Error`.
+  that extend `Error`; `no-error-subclass` enforces it.
 - Services in `src/hono/services/` hold the business rules and return
   `Result<T>` for failures their caller should expect (not found, conflict).
   Handlers `unwrap` the result, which returns the data or throws the `AppError`.
-- Middleware short-circuits by throwing, never by returning `c.json(...)`.
-- Three Biome plugins enforce it: `no-raw-throw` (`src/`, not tests),
-  `no-then-chains` (everywhere) and `no-middleware-json-response`
-  (`src/hono/middleware/`, except `error-handler.ts`).
+- Middleware short-circuits by throwing, never by writing a response through
+  its context (`c.json`, `c.text`, `c.body`, `c.html`, `c.newResponse`).
+- **Lint (#44, point 9; 2026-12-17).** `no-raw-throw` (app source, tests
+  exempt) reports `throw new Error(…)` and `throw Error(…)` with any
+  arguments, and the same for the built-in subclasses (`TypeError`,
+  `RangeError`, `SyntaxError`, `ReferenceError`, `EvalError`, `URIError`,
+  `AggregateError`). `no-error-subclass` (app source except the errors
+  module, tests exempt) reports a class that extends `Error`, a built-in
+  subclass, or one of the template's own error classes (`AppError`,
+  `InvariantError`, `ApiError`, `HTTPException`). `no-then-chains`
+  (everywhere). `no-middleware-json-response` (`src/hono/middleware/` except
+  `error-handler.ts`) reports any response a middleware writes through its
+  context (`c.json`, `c.text`, `c.body`, `c.html`, `c.newResponse`); a
+  `Response` built as an `HTTPException`'s `res` stays allowed. Biome's
+  `noConsole` is an error in app source. Each plugin calls
+  `register_diagnostic`, and `src/biome-plugins.test.ts` proves it reports on
+  a probe of every form it covers and stays silent on the allowed forms.
+  Here "app source" is `src/`; tests are `*.test.ts`, `*.test.tsx` and the
+  test helpers `*.fixture.ts`; the errors module is `src/core/errors.ts`.
+  The contract says only the logging module carries a `biome-ignore` for
+  `noConsole`. This template keeps deliberate JSON log lines in three other
+  files, each line with its own: the readiness check's (`src/db/health/queries.ts`,
+  redacted with `redactedErrorMessage`), and the demo server function's and
+  middleware's (`src/core/functions/example-functions.ts`,
+  `src/core/middleware/example-middleware.ts`), whose page tells the reader
+  to watch the server log.
 
 ## Context
 
@@ -325,9 +378,21 @@ reported anything. `src/error-classes.test.ts` was the only real enforcement of
   Rejected. They are what the caller sent (emails, tokens): the same data the
   record keeps out by never holding the URL, headers or body.
 - **Log an `AppError` whose status is 5xx.** Rejected by the owner on
-  2026-12-17, for all four templates: an `AppError` is an answer the code chose
-  to give, whatever its status. An unexpected failure is any other error, or
-  an `HTTPException` of 500 or more.
+  2026-12-17, for all four templates: an `AppError` with a 400–599 status is
+  an answer the code chose to give. An unexpected failure is any other error,
+  an `AppError` with any other status, or an `HTTPException` of 500 or more.
+- **Answer an `AppError` with whatever status it carries**, as this template
+  did until 2026-12-17 (saas-on-cf and hono-on-cf answered 500 with its
+  message, unlogged). Rejected by the owner on 2026-12-17, for all four
+  templates: a status outside 400–599 means the code is wrong, so it is
+  handled like an `InvariantError`, as astro-on-cf already did.
+- **Leave a thrown value that is not an `Error` to Cloudflare**, as the Hono
+  templates did until 2026-12-17. Rejected by the owner: its 500 carries no
+  `requestId` and nothing is logged.
+- **Log the error in the root catch boundary**, as `DefaultCatchBoundary`
+  did until 2026-12-17. Rejected: it renders on the server too, where the
+  line is neither JSON nor redacted; a server function's failure is already
+  one record.
 - **Leave out an `AppError`'s empty `field`**, as this template did until
   2026-12-17. Rejected by the owner on 2026-12-17, for all four templates:
   `field: ""` is a string, and an `HTTPException`'s prepared `""` was already
@@ -415,15 +480,22 @@ a branch on every call.
   Any text that holds `Failed query: ` and then `\nparams: ` loses what
   follows, whatever wrote it.
 - **Lint scope has gaps.**
-  - `no-raw-throw` does not cover the root `drizzle-*.config.ts` files or
-    `scripts/`, and it matches `throw new Error(…)` only: `throw Error(…)`
-    and a built-in subclass (`throw new TypeError(…)`) pass.
+  - `no-raw-throw` does not cover the root `drizzle-*.config.ts` files,
+    `scripts/` or the test helpers (`*.fixture.ts`). It knows a class by its
+    name where it is thrown, so `throw new globalThis.Error(…)`, an alias
+    (`const E = Error; throw new E()`) and an `Error` built first and thrown
+    later (`const e = new Error(); throw e`) pass.
+  - `no-error-subclass` knows the base class by its name too:
+    `extends globalThis.Error` or an alias passes.
   - `no-middleware-json-response` only sees `src/hono/middleware/`, so
-    middleware written inline in an endpoint file is not checked, and it
-    matches `c.json` only: a middleware returning `c.text`, `c.body`,
-    `Response.json()` or `new Response(…)` passes.
-  - Nothing but review keeps another class from extending `Error`, or a
-    service from throwing an `AppError` it should return.
+    middleware written inline in an endpoint file is not checked. It knows
+    the context by its name, `c`, and a middleware that returns a `Response`
+    it built (`Response.json()`, `new Response(…)`) or assigns `c.res`
+    passes: that is also how an `HTTPException`'s prepared `res` is built.
+  - `noConsole` yields to a `biome-ignore`; review keeps those to deliberate
+    JSON log lines.
+  - Nothing but review keeps a service from throwing an `AppError` it should
+    return.
   - `@ts-expect-error` and `TODO` comments are not enforced: Biome's
     `noTsIgnore` covers only `@ts-ignore`, and Grit cannot match comments. The
     deleted `no-ts-ignore`, `no-as-any` and `no-todo-comments` plugins never

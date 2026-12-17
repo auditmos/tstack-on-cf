@@ -1,4 +1,4 @@
-import type { Context, ErrorHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -153,9 +153,13 @@ async function httpExceptionBody(
  *   whose message never leaves the Worker
  *
  * An `AppError` with a 400–599 status is a deliberate answer, so it is never
- * logged, a 5xx included.
+ * logged, a 5xx included. It takes any thrown value: `catchNonError` hands it
+ * the ones that are not an `Error`, which Hono's `onError` never gets.
  */
-export const onErrorHandler: ErrorHandler<{ Bindings: Env }> = async (err, c) => {
+export const onErrorHandler = async (
+	err: unknown,
+	c: Context<{ Bindings: Env }>,
+): Promise<Response> => {
 	const requestId = c.get("requestId");
 	// `-1` is the endpoint's pattern even when a `*` middleware threw.
 	const logUnexpected = () =>
@@ -180,4 +184,22 @@ export const onErrorHandler: ErrorHandler<{ Bindings: Env }> = async (err, c) =>
 
 	logUnexpected();
 	return c.json({ error: "Internal server error", code: "INTERNAL", requestId }, 500);
+};
+
+/**
+ * Hands `onErrorHandler` a thrown value that is not an `Error` (#44, point 6,
+ * 2026-12-17). Hono's `compose` passes only an `Error` to `onError` and
+ * rethrows anything else, which would escape `apiHono.fetch`: Cloudflare would
+ * answer its own 500 and nothing would be logged. Registered right after
+ * `requestId()`, so the record and the body carry the request's id. An `Error`
+ * is rethrown, for Hono to hand to `onErrorHandler` as it does today.
+ */
+export const catchNonError: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
+	try {
+		await next();
+	} catch (thrown) {
+		if (thrown instanceof Error) throw thrown;
+		// Set, not returned: Hono drops a returned response once one is set (a throw after `next()`).
+		c.res = await onErrorHandler(thrown, c);
+	}
 };

@@ -3,12 +3,15 @@ import { AppError } from "@/core/errors";
 import clientsEndpoint from "@/hono/api/clients";
 import healthEndpoint from "@/hono/api/health";
 import { createHono } from "./factory";
-import { onErrorHandler } from "./middleware/error-handler";
+import { catchNonError, onErrorHandler } from "./middleware/error-handler";
 
 // A caller's own well-formed X-Request-Id wins; otherwise Cloudflare's ray id,
 // so one id finds the request in both this Worker's logs and the edge's.
+// `catchNonError` right after it hands `onErrorHandler` a thrown non-Error,
+// which Hono's `onError` never gets.
 export const apiHono = createHono(
 	requestId({ generator: (c) => c.req.header("cf-ray") ?? crypto.randomUUID() }),
+	catchNonError,
 ).basePath("/api");
 
 apiHono.onError(onErrorHandler);

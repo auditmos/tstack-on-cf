@@ -9,6 +9,7 @@ import {
 	overTheWire,
 	rejectSoon,
 	viaPromise,
+	viaSyncIterable,
 } from "./server-fn-call.fixture";
 
 // The wrapper of an async iterable gives what its source gives without the
@@ -58,7 +59,13 @@ type Position = [
 	read: (client: unknown) => Promise<unknown>,
 ];
 
-/** Where rows 1 and 2 can stand: read with the first record, or with a later one. */
+/** The first chunk a stream gives. */
+async function firstChunk(stream: unknown): Promise<unknown> {
+	const { value } = await (stream as ReadableStream<unknown>).getReader().read();
+	return value;
+}
+
+/** Where a value can stand: sent with the first record, or with a later one. */
 const POSITIONS: Position[] = [
 	["at the root", (value) => ({ rows: value }), async (client) => (client as Bag).rows],
 	[
@@ -67,14 +74,32 @@ const POSITIONS: Position[] = [
 		async (client) => ((await (client as Bag).later) as Bag).rows,
 	],
 	[
-		"as an async iterable's item",
+		"as a stream's chunk",
 		(value) => ({
-			pages: (async function* () {
-				yield { rows: value };
-			})(),
+			chunks: new ReadableStream({
+				start(controller) {
+					controller.enqueue({ rows: value });
+					controller.close();
+				},
+			}),
 		}),
-		async (client) => ((await firstItem((client as Bag).pages)) as Bag).rows,
+		async (client) => ((await firstChunk((client as Bag).chunks)) as Bag).rows,
 	],
+];
+
+/**
+ * One more later position, for a value that is no async iterable: seroval
+ * itself delivers none as an async iterable's item (a probe without the
+ * boundary read no item, its client failing with `Malformed node type "4"`).
+ */
+const AS_ASYNC_ITEM: Position = [
+	"as an async iterable's item",
+	(value) => ({
+		pages: (async function* () {
+			yield { rows: value };
+		})(),
+	}),
+	async (client) => ((await firstItem((client as Bag).pages)) as Bag).rows,
 ];
 
 /** What the client reads at `position` when the handler returns `make()`: through the boundary, and without it. */
@@ -91,6 +116,58 @@ async function bothWays(
 	return values;
 }
 
+const ROWS: Bag[] = [{ n: 1 }, { n: 2 }];
+
+/** Rows in a private field, read either way, as a class over a database cursor might keep them. */
+class PrivateRows {
+	#rows: Bag[];
+	#fails: boolean;
+	/** With `fails`, its sync iterator throws `LEAK` after the first row. */
+	constructor(rows: Bag[], fails = false) {
+		this.#rows = rows;
+		this.#fails = fails;
+	}
+	*[Symbol.iterator]() {
+		if (!this.#fails) return yield* this.#rows;
+		yield this.#rows[0];
+		throw new Error(LEAK);
+	}
+	async *[Symbol.asyncIterator]() {
+		yield* this.#rows;
+	}
+}
+
+/** What a client reads from `value` through each of its iterators. */
+async function bothIterators(value: unknown): Promise<{ sync: unknown[]; async: unknown[] }> {
+	const items: unknown[] = [];
+	for await (const item of value as AsyncIterable<unknown>) items.push(item);
+	return { sync: Array.from(value as Iterable<unknown>), async: items };
+}
+
+describe("row 1: a class instance with Symbol.iterator and Symbol.asyncIterator, its rows in #rows", () => {
+	it.each(POSITIONS)(
+		"%s: both iterators read back the rows they read without the boundary, no failure, no record",
+		async (...position) => {
+			const { guarded, raw } = await bothWays(position, () => new PrivateRows(ROWS));
+
+			expect(await bothIterators(raw)).toEqual({ sync: ROWS, async: ROWS });
+			expect(await bothIterators(guarded)).toEqual({ sync: ROWS, async: ROWS });
+			expect(errorSpy).not.toHaveBeenCalled();
+		},
+	);
+
+	it("a throw from its Symbol.iterator reaches the client as the 500 INTERNAL AppError, never the message, one record", async () => {
+		const { client, wire } = overTheWire(await callServerFn({ rows: new PrivateRows(ROWS, true) }));
+		const { before, failure } = viaSyncIterable((client as Bag).rows);
+
+		expect(before).toEqual([{ n: 1 }]);
+		expect(failure).toBeInstanceOf(AppError);
+		expect(failure).toMatchObject(INTERNAL);
+		expect(await wire).not.toContain(DATABASE_PASSWORD);
+		expect(errorSpy).toHaveBeenCalledTimes(1);
+	});
+});
+
 /** An array of two rows that also has `Symbol.asyncIterator`. */
 function asyncIterableArray(): unknown[] {
 	const rows: unknown[] = [{ n: 1 }, { n: 2 }];
@@ -102,15 +179,18 @@ function asyncIterableArray(): unknown[] {
 }
 
 describe("row 2: an array that also has Symbol.asyncIterator", () => {
-	it.each(POSITIONS)("%s: the client reads an array of the same elements", async (...position) => {
-		const { guarded, raw } = await bothWays(position, asyncIterableArray);
+	it.each([...POSITIONS, AS_ASYNC_ITEM])(
+		"%s: the client reads an array of the same elements",
+		async (...position) => {
+			const { guarded, raw } = await bothWays(position, asyncIterableArray);
 
-		expect(Array.isArray(raw)).toBe(true);
-		expect(Array.isArray(guarded)).toBe(true);
-		expect(guarded).toEqual(raw);
-		expect(guarded).toEqual([{ n: 1 }, { n: 2 }]);
-		expect(errorSpy).not.toHaveBeenCalled();
-	});
+			expect(Array.isArray(raw)).toBe(true);
+			expect(Array.isArray(guarded)).toBe(true);
+			expect(guarded).toEqual(raw);
+			expect(guarded).toEqual([{ n: 1 }, { n: 2 }]);
+			expect(errorSpy).not.toHaveBeenCalled();
+		},
+	);
 
 	it("its elements are walked: a rejecting one fails with the 500 INTERNAL AppError, never the message, one record", async () => {
 		const rows = Object.assign([{ n: 1 }, rejectSoon(new Error(LEAK))], {

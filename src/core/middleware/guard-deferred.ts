@@ -266,8 +266,10 @@ type Steps = Partial<Record<"next" | "return" | "throw", (...args: unknown[]) =>
 /**
  * An iterable over what `source` yields, async or sync as `protocol` says, with
  * `source`'s own enumerable properties, walked, and the well-known symbols
- * seroval sends. When `source` is its own iterator (a generator), so is the
- * wrapper: it has the `next`, `return` and `throw` that `source` has
+ * seroval sends. An async one whose `source` has a `Symbol.iterator` too is
+ * guarded sync through it as well, each iterator made by `source` itself (a
+ * class reading a private field works). When `source` is its own iterator
+ * (a generator), so is the wrapper: it has the `next`, `return` and `throw` that `source` has
  * (`guardSteps`), for a caller on the server. Else each iterator it makes
  * guards one `source` makes; a failure until it is made (calling
  * `[protocol]()`, reading what that returned) is `onFailure`'s too. It is
@@ -297,25 +299,33 @@ function buildIterable(
 	const own = source as Steps;
 	const isIterator = typeof own.next === "function";
 	if (isIterator) guardSteps(wrapper, own, protocol, session);
-	hide(wrapper, protocol, () => {
-		// Up to the guarded iterator, as reading what `[protocol]()` returned can fail too.
-		try {
-			const made = (source as Record<Protocol, () => Steps>)[protocol]();
-			if (isIterator && made === own) return wrapper;
-			const iterator = {};
-			hide(iterator, protocol, () => iterator);
-			return guardSteps(iterator, made, protocol, session);
-		} catch (failure) {
-			throw session.onFailure(failure);
-		}
-	});
+	const symbols = new Map(sentSymbols(source));
+	// seroval reads a sync iterator beside an async one: it is guarded too, made by `source` itself.
+	const reads: Protocol[] = [protocol];
+	if (protocol !== Symbol.iterator && typeof symbols.get(Symbol.iterator) === "function") {
+		reads.push(Symbol.iterator);
+	}
+	for (const read of reads) {
+		hide(wrapper, read, () => {
+			// Up to the guarded iterator, as reading what `[read]()` returned can fail too.
+			try {
+				const made = (source as Record<Protocol, () => Steps>)[read]();
+				if (isIterator && read === protocol && made === own) return wrapper;
+				const iterator = {};
+				hide(iterator, read, () => iterator);
+				return guardSteps(iterator, made, read, session);
+			} catch (failure) {
+				throw session.onFailure(failure);
+			}
+		});
+	}
 	const properties = walk(Object.fromEntries(Object.entries(source)), session) as object;
 	for (const [key, value] of Object.entries(properties)) {
 		// A guarded `next`, `return` or `throw` stays: `source`'s own is what it guards.
 		if (!Object.hasOwn(wrapper, key)) put(wrapper, "object", key, value);
 	}
-	for (const [symbol, value] of sentSymbols(source)) {
-		if (symbol !== protocol) put(wrapper, "object", symbol, value);
+	for (const [symbol, value] of symbols) {
+		if (!Object.hasOwn(wrapper, symbol)) put(wrapper, "object", symbol, value);
 	}
 	return wrapper;
 }

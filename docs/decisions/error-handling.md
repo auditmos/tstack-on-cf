@@ -299,15 +299,17 @@ this repository:
   `error-handler.ts`) reports any response a middleware writes through its
   context (`c.json`, `c.text`, `c.body`, `c.html`, `c.newResponse`); a
   `Response` built as an `HTTPException`'s `res` stays allowed. Biome's
-  `noConsole` is an error in app source. Each plugin calls
+  `noConsole` is an error in app source; a console call that stays is a
+  deliberate structured log line (`JSON.stringify`, redacted when it carries
+  an error) with a `biome-ignore` naming why. Each plugin calls
   `register_diagnostic`, and `src/biome-plugins.test.ts` proves it reports on
   a probe of every form it covers and stays silent on the allowed forms.
   Here "app source" is `src/`; tests are `*.test.ts`, `*.test.tsx` and the
   test helpers `*.fixture.ts`; the errors module is `src/core/errors.ts`.
-  The contract says only the logging module carries a `biome-ignore` for
-  `noConsole`. This template keeps deliberate JSON log lines in three other
-  files, each line with its own: the readiness check's (`src/db/health/queries.ts`,
-  redacted with `redactedErrorMessage`), and the demo server function's and
+  The deliberate lines here, each with its own `biome-ignore`: the logging
+  module's (`src/core/unhandled-error.ts`), the readiness check's
+  (`src/db/health/queries.ts`, redacted with `redactedErrorMessage`), and the
+  demo server function's and
   middleware's (`src/core/functions/example-functions.ts`,
   `src/core/middleware/example-middleware.ts`), whose page tells the reader
   to watch the server log.

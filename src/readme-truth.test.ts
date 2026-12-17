@@ -152,3 +152,94 @@ describe("README migration directories", () => {
 		}
 	});
 });
+
+/** The fenced blocks of one `## ` section, keyed by nothing: in order. */
+function fencedBlocksIn(heading: string): { lang: string; body: string }[] {
+	const start = readme.indexOf(`\n${heading}\n`);
+	if (start < 0) throw new Error(`no section: ${heading}`);
+	const end = readme.indexOf("\n## ", start + heading.length + 1);
+	const section = readme.slice(start, end < 0 ? undefined : end);
+	return [...section.matchAll(/```(\w+)\n([\s\S]*?)```/g)].map((m) => ({
+		lang: m[1] ?? "",
+		body: m[2] ?? "",
+	}));
+}
+
+const DECLARATION = /^(export\s+)?(?:async\s+)?(?:const|let|function|class)\s+(\w+)/gm;
+
+/** Top-level names a piece of code declares, and those of them it exports. */
+function declaredNames(code: string): { declared: string[]; exported: string[] } {
+	const matches = [...code.matchAll(DECLARATION)];
+	return {
+		declared: matches.map((m) => m[2] ?? ""),
+		exported: matches.filter((m) => m[1]).map((m) => m[2] ?? ""),
+	};
+}
+
+/** A snippet's `// src/…` header lines cut it into one piece per cited file. */
+function piecesByCitedFile(code: string): { file: string; code: string }[] {
+	return code
+		.split(/^(?=\/\/ src\/)/m)
+		.filter((piece) => piece.startsWith("// src/"))
+		.map((piece) => ({ file: piece.match(/^\/\/ (src\/\S+?\.tsx?)\b/)?.[1] ?? "", code: piece }));
+}
+
+/** `import { a, b } from "@/x"` → the repository file and the names. */
+function repoImports(code: string): { file: string; names: string[] }[] {
+	return [...code.matchAll(/import\s+\{([^}]*)\}\s+from\s+"@\/([^"]+)"/g)].map((m) => ({
+		file:
+			["ts", "tsx"].map((ext) => `src/${m[2]}.${ext}`).find((f) => existsSync(resolve(ROOT, f))) ??
+			`src/${m[2]}`,
+		names: (m[1] ?? "")
+			.split(",")
+			.map((name) => name.trim())
+			.filter(Boolean),
+	}));
+}
+
+function sourceOf(file: string): string {
+	return readFileSync(resolve(ROOT, file), "utf8");
+}
+
+// A reader copies these snippets; a name the files do not have, or a call
+// shape the server function rejects, is a snippet that does not compile.
+describe("README server function snippets", () => {
+	const blocks = fencedBlocksIn("## Server Functions & TanStack Query");
+	const pieces = blocks.filter((b) => b.lang === "ts").flatMap((b) => piecesByCitedFile(b.body));
+	const component = blocks.find((b) => b.lang === "tsx")?.body ?? "";
+
+	it("shows the server function, its validator and its middleware, each under its file", () => {
+		expect(pieces.map((p) => p.file).sort()).toEqual([
+			"src/core/functions/example-functions.ts",
+			"src/core/functions/example-input.ts",
+			"src/core/middleware/example-middleware.ts",
+		]);
+	});
+
+	it.each(pieces)("exports from $file exactly what the file exports", ({ file, code }) => {
+		expect(declaredNames(code).exported.sort()).toEqual(
+			declaredNames(sourceOf(file)).exported.sort(),
+		);
+	});
+
+	it.each(pieces)("declares in $file only names the file declares", ({ file, code }) => {
+		const inFile = declaredNames(sourceOf(file)).declared;
+		expect(declaredNames(code).declared.filter((name) => !inFile.includes(name))).toEqual([]);
+	});
+
+	it("imports into the component only names the cited files export", () => {
+		const imports = repoImports(component);
+		expect(imports).not.toEqual([]);
+		for (const { file, names } of imports) {
+			expect(existsSync(resolve(ROOT, file))).toBe(true);
+			const exported = declaredNames(sourceOf(file)).exported;
+			expect(names.filter((name) => !exported.includes(name))).toEqual([]);
+		}
+	});
+
+	// A server function takes its input under `data`.
+	it("passes the server function's input under data", () => {
+		const calls = [...component.matchAll(/\.mutate\(([^\n]*)\)/g)].map((m) => m[1] ?? "");
+		expect(calls).toEqual(['{ data: { exampleKey: "Hello Server!" } }']);
+	});
+});

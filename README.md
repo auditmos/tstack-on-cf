@@ -513,8 +513,11 @@ Server functions run exclusively on the server with full type safety across the 
 
 ```ts
 // src/core/middleware/example-middleware.ts
-export const exampleMiddleware = createMiddleware({ type: "function" }).server(
-  async ({ next }) => next({ context: { data: "Context from middleware" } }),
+export const exampleMiddlewareWithContext = createMiddleware({ type: "function" }).server(
+  async ({ next }) => {
+    // logs one structured line, then hands the handler its context
+    return await next({ context: { data: "Some Data From Middleware" } });
+  },
 );
 
 // src/core/functions/example-input.ts: a named validator lives apart from the
@@ -527,27 +530,27 @@ export function validateExampleInput(input: z.input<typeof ExampleInputSchema>) 
 }
 
 // src/core/functions/example-functions.ts
-export const exampleFunction = createServerFn()
-  .middleware([exampleMiddleware])
-  .validator(validateExampleInput)
-  .handler(async (ctx) => {
-    // ctx.data — validated input
-    // ctx.context — middleware context
-    return "Server response";
-  });
+const baseFunction = createServerFn().middleware([exampleMiddlewareWithContext]);
+
+export const examplefunction = baseFunction.validator(validateExampleInput).handler(async (ctx) => {
+  // ctx.data — validated input
+  // ctx.context — middleware context
+  return "Function executed successfully";
+});
 ```
 
 Call them from components via TanStack Query:
 
 ```tsx
 import { useMutation } from "@tanstack/react-query";
-import { exampleFunction } from "@/core/functions/example-functions";
+import { examplefunction } from "@/core/functions/example-functions";
 
-function MyComponent() {
-  const mutation = useMutation({ mutationFn: exampleFunction });
+export function MyComponent() {
+  const mutation = useMutation({ mutationFn: examplefunction });
   return (
     <button
-      onClick={() => mutation.mutate({ exampleKey: "Hello Server!" })}
+      type="button"
+      onClick={() => mutation.mutate({ data: { exampleKey: "Hello Server!" } })}
       disabled={mutation.isPending}
     >
       {mutation.isPending ? "Loading..." : "Call Server Function"}

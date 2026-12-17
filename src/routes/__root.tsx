@@ -7,7 +7,7 @@ import { TanStackRouterDevtools } from "@tanstack/react-router-devtools";
 import type * as React from "react";
 import { DefaultCatchBoundary } from "@/components/default-catch-boundary";
 import { NotFound } from "@/components/not-found";
-import { ThemeProvider } from "@/components/theme";
+import { ErrorPageTheme, ThemeProvider } from "@/components/theme";
 import appCss from "@/styles.css?url";
 import { seo } from "@/utils/seo";
 
@@ -54,7 +54,9 @@ export const Route = createRootRouteWithContext<{
 	errorComponent: (props) => {
 		return (
 			<RootDocument>
-				<DefaultCatchBoundary {...props} />
+				<ErrorPageTheme>
+					<DefaultCatchBoundary {...props} />
+				</ErrorPageTheme>
 			</RootDocument>
 		);
 	},

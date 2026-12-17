@@ -15,7 +15,7 @@ this repository:
   The body follows the error contract shared by the four Cloudflare templates,
   [#44](https://github.com/auditmos/tstack-on-cf/issues/44) (points 1 and 2):
   - an `AppError` becomes `{ error, code, field?, requestId }` with its status;
-  - Hono's `HTTPException` becomes `{ error, code, requestId }` with its status
+  - Hono's `HTTPException` becomes `{ error, code, field?, requestId }` with its status
     and its prepared response's headers, added to those already set (#54):
     every `Set-Cookie` is kept beside the cookies set on the context; `Vary`
     values are merged into the `Vary` already set, each once whatever its case;
@@ -26,18 +26,33 @@ this repository:
     since the answer is a new JSON body; any other header (`WWW-Authenticate`,
     `Retry-After`) replaces one of the same name. The ignored list is closed.
     Header names match whatever their case. A prepared JSON object body's
-    other fields are kept as sent (e.g. `retryAfter`). `error` is the prepared JSON body's `error` if it
-    is a non-empty string, else the exception's message, else the prepared
-    body's text when it is not JSON (`bearerAuth`'s `Unauthorized`), else
-    `"Request failed"`. `code` is the prepared JSON body's `code` if it is a
+    other fields are kept as sent (e.g. `retryAfter`), except `field`, kept
+    only when it is a string. `error` is the prepared JSON body's `error` if it
+    is a non-empty string, else the exception's non-empty message, else the
+    prepared body's text when it is not JSON and not empty (`bearerAuth`'s
+    `Unauthorized`), else the status text: 400 `Bad Request`, 401
+    `Unauthorized`, 403 `Forbidden`, 404 `Not Found`, 409 `Conflict`, 429
+    `Too Many Requests`, any other 4xx `Request failed`, any 5xx
+    `Internal server error`. `code` is the prepared JSON body's `code` if it is a
     non-empty string (even one outside `ErrorCode`), else the status's: 400
     `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409
     `CONFLICT`, 429 `RATE_LIMITED`, any other 4xx `BAD_REQUEST`, any 5xx
     `INTERNAL`. A `requestId` in the prepared body is replaced. One of status
-    500 or more is also logged;
+    500 or more is also logged. The three Hono templates (tstack-on-cf,
+    saas-on-cf, hono-on-cf) build this body the same way;
   - anything else is logged and becomes a generic 500,
     `{ error: "Internal server error", code: "INTERNAL", requestId }`.
   An `AppError` is never logged, whatever its status: it is a deliberate answer.
+  The owner confirmed this for all four templates on 2026-12-17, a 5xx
+  `AppError` included.
+- Every 404 that Hono answers itself (#53) is the contract's body: no route
+  matches (an unknown path, the bare `/api`, a wrong method, a trailing
+  slash), or a handler calls `c.notFound()`. `apiHono.notFound` hands
+  `onErrorHandler` `new AppError("Not Found", "NOT_FOUND", 404)`, so the answer
+  is `{ error: "Not Found", code: "NOT_FOUND", requestId }`, never the URL,
+  and it is not logged. The owner decided on 2026-12-17 that all three Hono
+  templates answer an unknown route this way; hono-on-cf adopts it then. The
+  text is `Not Found`, the status text an `HTTPException(404)` answers with.
 - An unexpected error is logged as one record (#44, point 6), written by
   `logUnhandledError` in `src/core/unhandled-error.ts`, once, as
   `console.error(JSON.stringify(record))`. The API calls it from
@@ -66,17 +81,34 @@ this repository:
     `Error` is `{ name: "NonError", message }`, its text found the same way.
   - The values of the Worker's secrets that are 8 or more characters long
     become `[redacted]` in `error.name`, `error.message` and `error.stack`,
-    longest first, before `JSON.stringify`, each as stored and in its
+    before `JSON.stringify`, each as stored and in its
     `encodeURIComponent` form, the form a connection string carries it in
     (#51). The bound is on the stored value: a shorter secret is redacted in
     neither form, though its encoded form may be longer. The names are
     `SECRET_NAMES`, which `src/secrets-contract.test.ts` keeps equal to
-    `secrets.required` in every block of `wrangler.jsonc`. Nothing else is
-    redacted: the URL, headers and body are never in the record.
-    `redactedErrorMessage` gives the readiness log line
+    `secrets.required` in every block of `wrangler.jsonc`.
+  - Redaction is overlap-safe: every occurrence of every form of every secret
+    is found on the original text, overlapping occurrences of one value
+    included, and every character inside one is redacted. Spans that share a
+    character become one `[redacted]`; spans that only touch stay two. So a
+    username `abcdefgh12345678` and a password `12345678ijklmnop` in
+    `abcdefgh12345678ijklmnop` leave `[redacted]`, not `[redacted]ijklmnop`,
+    whatever order the secrets are in.
+  - A failed Drizzle query's parameters are redacted too: its message is
+    `Failed query: <SQL>\nparams: <values>`, and the values are what the
+    caller sent (emails, tokens). In each text, everything after the first
+    `\nparams: ` that follows a `Failed query: ` becomes `[redacted]`; the SQL
+    stays. The stack keeps its frames: each verbatim occurrence of the message
+    in it loses only its own parameters, and a `\nparams: ` elsewhere after a
+    failed query loses everything after it. When the stack does not hold the
+    message verbatim, everything after its `params: ` goes, frames included,
+    since the parameters' end is unknown. Parameter spans merge with secret
+    spans in the same pass.
+  - Nothing else is redacted: the URL, headers and body are never in the
+    record. `redactedErrorMessage` gives the readiness log line
     (`db health check failed`, `src/db/health/queries.ts`) the record's
-    `error.message`, found and redacted the same way, so the check never
-    throws on an error whose `message` is not a string.
+    `error.message`, found and redacted the same way, parameters included,
+    so the check never throws on an error whose `message` is not a string.
 - Invalid database settings fail at the first database use, not before (#51).
   `initDatabase` only records the settings, so `src/server.ts` has no error
   handling of its own; `getDb` opens the connection with `connectDatabase`
@@ -279,6 +311,21 @@ reported anything. `src/error-classes.test.ts` was the only real enforcement of
   call to wrap its payload in `JSON.stringify`.
 - **Redact short secret values too.** Rejected. A 4-character username such as
   `neon` would turn every mention of the provider into `[redacted]`.
+- **Replace the secrets one after another, longest first**, as this template
+  did until 2026-12-17. Replaced. Once one secret is replaced, an overlapping
+  second no longer matches, and its tail reaches the log.
+- **Leave a failed query's parameters in the log**, as before 2026-12-17.
+  Rejected. They are what the caller sent (emails, tokens): the same data the
+  record keeps out by never holding the URL, headers or body.
+- **Log an `AppError` whose status is 5xx.** Rejected by the owner on
+  2026-12-17, for all four templates: an `AppError` is an answer the code chose
+  to give, whatever its status. An unexpected failure is any other error, or
+  an `HTTPException` of 500 or more.
+- **`"Request failed"` as an `HTTPException`'s last fallback, whatever its
+  status**, as this template did until 2026-12-17. Replaced by the status text
+  that saas-on-cf and hono-on-cf answered with for the table's statuses, one
+  table for all three Hono templates since then, so a bare
+  `HTTPException(401)` reads `Unauthorized` in each.
 - **Pass `neon()`'s error on for invalid settings, as the error or its
   `cause`** (#51). Rejected. Its message is the whole connection string, and a
   password under 8 characters would reach the log in clear.
@@ -352,6 +399,10 @@ a branch on every call.
   Redaction is a net for a driver echoing its credentials, not a guarantee.
   Invalid database settings never put one in a message: their error is fixed
   text (#51).
+- **A stack that does not hold a failed query's message verbatim loses every
+  frame after its `params: `**, since where the parameters end is unknown.
+  Any text that holds `Failed query: ` and then `\nparams: ` loses what
+  follows, whatever wrote it.
 - **Lint scope has gaps.**
   - `no-raw-throw` does not cover the root `drizzle-*.config.ts` files or
     `scripts/`.

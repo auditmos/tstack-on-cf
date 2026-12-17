@@ -54,17 +54,18 @@ Read a JSON body only through `parseJsonBody`: `c.req.json()` throws a bare `Syn
 |---|---|---|
 | Service | return `{ ok: false, error: AppError }`; the handler's `unwrap` throws it | `{ error, code, field?, requestId }` with the `AppError` status |
 | Validation | `parseRequest` / `parseJsonBody` throw a `VALIDATION` `AppError` | same, 400 |
-| Middleware short-circuit (auth, rate limit) | throw `AppError`, or `HTTPException` from `hono/http-exception` | `HTTPException` → `{ error, code, requestId }` plus a prepared JSON body's other fields (e.g. `retryAfter`), with its status and its prepared response's headers (e.g. `WWW-Authenticate`), cookies and `Vary` merged, `X-Request-Id` and the old body's headers ignored (`error-handling.md`); logged like the row below when its status is ≥ 500 |
-| No route matches: an unknown path, the bare `/api`, too many segments, a wrong method on a known path, a trailing slash, a preflight; or a handler returns `c.notFound()` | `apiHono.notFound` hands `onErrorHandler` an `AppError("Not found", "NOT_FOUND", 404)` | `{ error: "Not found", code: "NOT_FOUND", requestId }`, 404, never the URL, not logged; a `HEAD` gets the same status and headers with no body. A wrong method is a 404, not a 405 (the contract has no code for it), and a trailing slash is not matched to its route |
+| Middleware short-circuit (auth, rate limit) | throw `AppError`, or `HTTPException` from `hono/http-exception` | `HTTPException` → `{ error, code, field?, requestId }` plus a prepared JSON body's other fields (e.g. `retryAfter`), with its status and its prepared response's headers (e.g. `WWW-Authenticate`), cookies and `Vary` merged, `X-Request-Id` and the old body's headers ignored (`error-handling.md`); logged like the row below when its status is ≥ 500 |
+| No route matches: an unknown path, the bare `/api`, too many segments, a wrong method on a known path, a trailing slash, a preflight; or a handler returns `c.notFound()` | `apiHono.notFound` hands `onErrorHandler` an `AppError("Not Found", "NOT_FOUND", 404)` | `{ error: "Not Found", code: "NOT_FOUND", requestId }`, 404, never the URL, not logged; a `HEAD` gets the same status and headers with no body. A wrong method is a 404, not a 405 (the contract has no code for it), and a trailing slash is not matched to its route |
 | Anything unexpected | let it propagate | logged as one redacted `unhandled_error` record (`{ message, requestId, method, route, error: { name, message, stack } }`, written by `logUnhandledError` in `src/core/unhandled-error.ts`), then `{ error: "Internal server error", code: "INTERNAL", requestId }` with 500 — the message never leaves the Worker |
 
-An `HTTPException`'s `error` is its prepared JSON body's `error`, else its message, else a non-JSON prepared body's text (`bearerAuth`'s `Unauthorized`), else `"Request failed"`. Its `code` is the prepared JSON body's `code`, else by status:
+An `HTTPException`'s `error` is its prepared JSON body's `error`, else its message, else a non-JSON prepared body's text (`bearerAuth`'s `Unauthorized`), else the status text. Its `code` is the prepared JSON body's `code`, else by status. The table below is the same in all three Hono templates:
 
 | Status | 400 | 401 | 403 | 404 | 409 | 429 | other 4xx | 5xx |
 |---|---|---|---|---|---|---|---|---|
 | `code` | `VALIDATION` | `UNAUTHORIZED` | `FORBIDDEN` | `NOT_FOUND` | `CONFLICT` | `RATE_LIMITED` | `BAD_REQUEST` | `INTERNAL` |
+| `error` | `Bad Request` | `Unauthorized` | `Forbidden` | `Not Found` | `Conflict` | `Too Many Requests` | `Request failed` | `Internal server error` |
 
-A `requestId` in the prepared body is replaced by the request's.
+A `requestId` in the prepared body is replaced by the request's. Its `field` is kept only when it is a string.
 
 Which error class when, and Postgres error mapping, are in `error-handling.md`.
 

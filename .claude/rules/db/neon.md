@@ -19,7 +19,7 @@ paths:
 
 A setting without a value (empty, or a secret never set, which is `undefined` whatever `Env` says), a credential that cannot be encoded (a lone surrogate), a string that is not a valid URL, or one `neon()` rejects fails at the **first `getDb()`**, not in `initDatabase()`: an `InvariantError` with a fixed message naming the three variables and holding no value, with no `cause`. So `/api/health/live` still answers 200, `/api/health/ready` answers 503 `disconnected`, and a route that queries answers the generic 500 with one `unhandled_error` record.
 
-Redaction (`logUnhandledError`, and `redactedErrorMessage` in the readiness log) replaces each secret of 8+ characters both as stored and in its `encodeURIComponent` form; shorter secrets in neither. See `docs/decisions/error-handling.md`.
+Redaction (`logUnhandledError`, and `redactedErrorMessage` in the readiness log) replaces each secret of 8+ characters both as stored and in its `encodeURIComponent` form, every occurrence found on the original text so overlapping secrets leave no tail; shorter secrets in neither. A failed query's parameters (everything after `params: ` in a Drizzle `Failed query:` message) are redacted too; the SQL stays. See `docs/decisions/error-handling.md`.
 
 ## No Transactions
 

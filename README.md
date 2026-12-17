@@ -278,7 +278,7 @@ Never commit `DATABASE_*` values to `wrangler.jsonc` — they belong in secrets,
 
 > **Before deploying this change** (#51): check every environment for a username or password stored percent-encoded as a workaround, such as `p%2Fw` stored for a password whose middle character is a slash. It is now read as the literal characters `%2F` and no longer authenticates. Look for a `%` followed by two hex digits in your `.dev.vars`, `.staging.vars` and `.production.vars` and wherever you keep the values you passed to `wrangler secret put` (Cloudflare will not show a secret back), and store the raw value instead.
 
-Invalid settings (an empty or unset value, or ones that make no valid connection string) fail at the first database use with an error that names the three variables and holds no value: `/api/health/live` still answers 200, `/api/health/ready` answers 503 `disconnected`, and a route that queries answers the generic 500. Logs redact each secret of 8+ characters both raw and percent-encoded.
+Invalid settings (an empty or unset value, or ones that make no valid connection string) fail at the first database use with an error that names the three variables and holds no value: `/api/health/live` still answers 200, `/api/health/ready` answers 503 `disconnected`, and a route that queries answers the generic 500. Logs redact each secret of 8+ characters both raw and percent-encoded, and a failed query's parameters.
 
 ## Database (Neon + Drizzle)
 
@@ -396,11 +396,11 @@ Every response carries an `X-Request-Id` header: the caller's own, if it is well
 | A list | 200 | `{ data, pagination }` |
 | A delete | 204 | none |
 | An `AppError` (service, validation, your middleware) | its status | `{ error, code, field?, requestId }` |
-| Hono's `HTTPException` (e.g. `bearerAuth`) | its status | `{ error, code, requestId }`, plus a prepared JSON body's other fields |
-| No route matches (unknown path, wrong method, trailing slash), or a handler's `c.notFound()` | 404 | `{ error: "Not found", code: "NOT_FOUND", requestId }` |
+| Hono's `HTTPException` (e.g. `bearerAuth`) | its status | `{ error, code, field?, requestId }`, plus a prepared JSON body's other fields |
+| No route matches (unknown path, wrong method, trailing slash), or a handler's `c.notFound()` | 404 | `{ error: "Not Found", code: "NOT_FOUND", requestId }` |
 | Anything unexpected | 500 | `{ error: "Internal server error", code: "INTERNAL", requestId }` |
 
-Clients branch on `code`, never on `error`. An `HTTPException` takes its `code` from its prepared JSON body, else from its status (400 `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 429 `RATE_LIMITED`, other 4xx `BAD_REQUEST`, 5xx `INTERNAL`).
+Clients branch on `code`, never on `error`. An `HTTPException` takes its `code` from its prepared JSON body, else from its status (400 `VALIDATION`, 401 `UNAUTHORIZED`, 403 `FORBIDDEN`, 404 `NOT_FOUND`, 409 `CONFLICT`, 429 `RATE_LIMITED`, other 4xx `BAD_REQUEST`, 5xx `INTERNAL`). With no prepared JSON `error`, no message and no prepared text, its `error` is the status text: 400 `Bad Request`, 401 `Unauthorized`, 403 `Forbidden`, 404 `Not Found`, 409 `Conflict`, 429 `Too Many Requests`, other 4xx `Request failed`, 5xx `Internal server error`. A prepared JSON `field` is kept only when it is a string.
 
 `onErrorHandler` (`src/hono/middleware/error-handler.ts`) renders every failure. It logs the unexpected ones with the same `requestId`, so a client's report can be matched to the log line, and their message never reaches the client. `parseRequest` and `parseJsonBody` (`src/hono/validation.ts`) throw a `VALIDATION` error carrying the first failing field's message and its name, which is what lets the form show it under that field. A body that is not JSON is a 400 as well. Read bodies only through `parseJsonBody`, which `src/hono/request-bodies.test.ts` enforces. The health endpoints keep their own probe-oriented shapes.
 
@@ -420,7 +420,7 @@ export const apiHono = createHono(
 ).basePath("/api");
 
 apiHono.onError(onErrorHandler);
-apiHono.notFound((c) => onErrorHandler(new AppError("Not found", "NOT_FOUND", 404), c));
+apiHono.notFound((c) => onErrorHandler(new AppError("Not Found", "NOT_FOUND", 404), c));
 
 apiHono.route("/health", healthEndpoint);
 apiHono.route("/clients", clientsEndpoint);

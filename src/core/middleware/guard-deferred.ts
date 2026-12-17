@@ -427,10 +427,10 @@ function guardSteps(target: object, iterator: Steps, protocol: Protocol, session
 	return target;
 }
 
-/** `step`, an iterator's result, with its value walked. */
+/** `step`, an iterator's result, with its value walked; done when its `done` is truthy, as seroval reads it. */
 function walkedStep(step: unknown, session: Session): { done: boolean; value: unknown } {
 	const { done, value } = step as IteratorResult<unknown>;
-	return { done: done === true, value: walk(value, session) };
+	return { done: Boolean(done), value: walk(value, session) };
 }
 
 /** Defines `key` on `target` not enumerable, so seroval's `Object.entries` does not send it. */

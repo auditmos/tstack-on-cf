@@ -25,9 +25,10 @@ afterAll(() => {
 	rmSync(sandbox, { recursive: true, force: true });
 });
 
-type Report = { diagnostics: { category: string; message: string }[] };
+type Diagnostic = { category: string; severity: string; message: string };
+type Report = { diagnostics: Diagnostic[] };
 
-function pluginMessages(relPath: string, source: string): string[] {
+function lint(relPath: string, source: string): Diagnostic[] {
 	const file = join(sandbox, relPath);
 	mkdirSync(dirname(file), { recursive: true });
 	writeFileSync(file, source);
@@ -37,8 +38,13 @@ function pluginMessages(relPath: string, source: string): string[] {
 		timeout: 30_000,
 		killSignal: "SIGKILL",
 	});
-	const report = JSON.parse(result.stdout) as Report;
-	return report.diagnostics.filter((d) => d.category === "plugin").map((d) => d.message);
+	return (JSON.parse(result.stdout) as Report).diagnostics;
+}
+
+function pluginMessages(relPath: string, source: string): string[] {
+	return lint(relPath, source)
+		.filter((d) => d.category === "plugin")
+		.map((d) => d.message);
 }
 
 const RAW_THROW = `export function probe(): never {
@@ -96,5 +102,17 @@ describe("no-middleware-json-response plugin", () => {
 		["src/hono/api/probe.ts", "handlers answer with JSON"],
 	])("leaves %s alone (%s)", (relPath) => {
 		expect(pluginMessages(relPath, JSON_RESPONSE)).toEqual([]);
+	});
+});
+
+const NO_TS_IGNORE = "lint/suspicious/noTsIgnore";
+
+describe("noTsIgnore rule", () => {
+	it("leaves // @ts-expect-error alone in src/core/probe.ts", () => {
+		const source = '// @ts-expect-error\nexport const probe: number = "x";\n';
+
+		expect(lint("src/core/probe.ts", source).filter((d) => d.category === NO_TS_IGNORE)).toEqual(
+			[],
+		);
 	});
 });

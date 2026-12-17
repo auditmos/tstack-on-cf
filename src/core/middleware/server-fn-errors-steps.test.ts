@@ -7,6 +7,8 @@ import {
 	DATABASE_PASSWORD,
 	LEAK,
 	overTheWire,
+	sentFor,
+	serializationFailureOf,
 	viaSyncIterable,
 	withGetter,
 } from "./server-fn-call.fixture";
@@ -215,4 +217,55 @@ describe("serverFnErrors on a sync iterable that would fail more than once", () 
 		expect(calls()).toBe(2);
 		expect(errorSpy).toHaveBeenCalledTimes(1);
 	});
+});
+
+/** What `[protocol]()` returns in each row: an iterator whose reading fails, or no iterator at all. */
+const MADE: [string, (failure: unknown) => unknown][] = [
+	[
+		"an iterator with a throwing get return()",
+		(failure) => withGetter({ next: () => ({ done: true, value: undefined }) }, "return", failure),
+	],
+	[
+		"an iterator with a throwing get throw()",
+		(failure) => withGetter({ next: () => ({ done: true, value: undefined }) }, "throw", failure),
+	],
+	["undefined", () => undefined],
+	["null", () => null],
+];
+
+describe("serverFnErrors on a failure while a guarded iterable makes its iterator", () => {
+	it.each(
+		MADE.flatMap(([label, made]) =>
+			(["sync", "async"] as const).map((protocol) => [protocol, label, made] as const),
+		),
+	)(
+		"a %s iterable whose iterator is %s: sending fails with the 500 INTERNAL AppError, never the message, one record",
+		async (protocol, _label, made) => {
+			const symbol = protocol === "sync" ? Symbol.iterator : Symbol.asyncIterator;
+			const rows = { [symbol]: () => made(new Error(LEAK)) };
+			const failure = serializationFailureOf(await callServerFn({ rows }));
+			const { wire, client } = await sentFor(failure);
+
+			expect(client).toBeInstanceOf(AppError);
+			expect(client).toMatchObject({ ...INTERNAL, requestId: CF_RAY });
+			expect(wire).not.toContain("Failed query");
+			expect(wire).not.toContain(DATABASE_PASSWORD);
+			expect(errorSpy).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it.each(["sync", "async"] as const)(
+		"a %s iterable whose iterator's get return() throws an AppError: sending fails with it whole, with requestId, not logged",
+		async (protocol) => {
+			const symbol = protocol === "sync" ? Symbol.iterator : Symbol.asyncIterator;
+			const taken = new AppError("Taken", "CONFLICT", 409, "email");
+			const rows = { [symbol]: () => MADE[0]?.[1](taken) };
+			const failure = serializationFailureOf(await callServerFn({ rows }));
+			const { client } = await sentFor(failure);
+
+			expect(failure).toBe(taken);
+			expect(client).toMatchObject({ message: "Taken", code: "CONFLICT", requestId: CF_RAY });
+			expect(errorSpy).not.toHaveBeenCalled();
+		},
+	);
 });

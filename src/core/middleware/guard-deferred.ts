@@ -359,7 +359,9 @@ type Steps = Partial<Record<"next" | "return" | "throw", (...args: unknown[]) =>
  * seroval sends. When `source` is its own iterator (a generator), so is the
  * wrapper: it has the `next`, `return` and `throw` that `source` has
  * (`guardSteps`), for a caller on the server. Else each iterator it makes
- * guards one `source` makes. It is registered as `source`'s wrapper before the
+ * guards one `source` makes; a failure until it is made (calling
+ * `[protocol]()`, reading what that returned) is `onFailure`'s too. It is
+ * registered as `source`'s wrapper before the
  * properties are walked, so a property leading back to `source` gets it.
  */
 function guardIterable(source: object, protocol: Protocol, session: Session): object {
@@ -369,16 +371,16 @@ function guardIterable(source: object, protocol: Protocol, session: Session): ob
 	const isIterator = typeof own.next === "function";
 	if (isIterator) guardSteps(wrapper, own, protocol, session);
 	hide(wrapper, protocol, () => {
-		let made: Steps;
+		// Up to the guarded iterator, as reading what `[protocol]()` returned can fail too.
 		try {
-			made = (source as Record<Protocol, () => Steps>)[protocol]();
+			const made = (source as Record<Protocol, () => Steps>)[protocol]();
+			if (isIterator && made === own) return wrapper;
+			const iterator = {};
+			hide(iterator, protocol, () => iterator);
+			return guardSteps(iterator, made, protocol, session);
 		} catch (failure) {
 			throw session.onFailure(failure);
 		}
-		if (isIterator && made === own) return wrapper;
-		const iterator = {};
-		hide(iterator, protocol, () => iterator);
-		return guardSteps(iterator, made, protocol, session);
 	});
 	const properties = walk(Object.fromEntries(Object.entries(source)), session) as object;
 	for (const [key, value] of Object.entries(properties)) {

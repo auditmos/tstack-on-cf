@@ -138,6 +138,24 @@ this repository:
     string, a `Date`, a promise, an error. `sentByClass` in
     `seroval-sends.ts` follows that code, and a table test checks each row
     against seroval itself.
+  - The wrapper of an async iterable gives what its source gives without
+    the boundary, failures replaced (#57). It keeps the source's own
+    properties, walked, and the well-known symbols seroval sends; a
+    `Symbol.iterator` beside `Symbol.asyncIterator` is guarded sync, each
+    iterator made by the source itself, as seroval calls it on the source
+    (a class reading a private field works). It has the source's
+    `Symbol.asyncDispose` when the source has one: it calls the source's,
+    on the source, a failure the handling above, so another server function
+    can take the wrapper with `await using`. An array with
+    `Symbol.asyncIterator` is no source: seroval sends it as an array, so
+    the walk follows it as one. A failure while an async iterable makes its
+    iterator (`[Symbol.asyncIterator]()` throws or returns no iterator) in
+    a value sent after the first record (a promise's value, a stream's
+    chunk, an async iterable's item, and what those hold) belongs to the
+    iteration only: it is logged once and rejects the first step, and the
+    rest of the result still arrives. There a throw would break the whole
+    response, as the call is answered already; in the first record it
+    still fails the call with the answer, as #56 has it.
   - A getter the walk reads while the boundary runs and that throws is
     handled like a throw (#56): the call rejects with the handling's answer
     under the request's id, logged once, an `AppError` whole. A source the

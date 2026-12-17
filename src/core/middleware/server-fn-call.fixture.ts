@@ -14,7 +14,7 @@
  *   as a database call would.
  */
 import { createDefaultSerovalPlugins, makeSerovalPlugin } from "@tanstack/react-router/ssr/client";
-import { fromCrossJSON, toCrossJSONStream } from "seroval";
+import { fromCrossJSON, toCrossJSONAsync, toCrossJSONStream } from "seroval";
 import { appErrorAdapter, serverFnErrors } from "./server-fn-errors";
 
 export const DATABASE_PASSWORD = "s3cr3t-pass-123";
@@ -47,6 +47,51 @@ export async function runBoundary(given: Returned, name = "listClients"): Promis
 	return (await server(options as unknown as ServerOptions)) as unknown as Returned;
 }
 
+/** The plugins Start sends a server function's answer with: the app's adapters ahead of the router's. */
+const PLUGINS = [makeSerovalPlugin(appErrorAdapter), ...createDefaultSerovalPlugins()];
+
+/**
+ * What Start sends for a call that rejected with `error` (`toCrossJSONAsync`
+ * of it, in its handler's `catch`), and what its client reads back.
+ */
+export async function sentFor(error: unknown): Promise<{ wire: string; client: unknown }> {
+	const wire = JSON.stringify(await toCrossJSONAsync(error, { refs: new Map(), plugins: PLUGINS }));
+	return { wire, client: fromCrossJSON(JSON.parse(wire), { refs: new Map(), plugins: PLUGINS }) };
+}
+
+/**
+ * The error Start's handler rejects the call with when sending `returned`
+ * fails while the result is first read (seroval's `onError`, which
+ * `serializeResult` rethrows); fails the test when it is sent.
+ */
+export function serializationFailureOf(returned: Returned): unknown {
+	let failure: unknown;
+	toCrossJSONStream(
+		{ result: returned.result, error: returned.error, context: {} },
+		{
+			refs: new Map(),
+			plugins: PLUGINS,
+			onParse: () => {},
+			onError: (error) => {
+				failure ??= error;
+			},
+		},
+	);
+	if (failure === undefined) expect.fail("the result was sent; expected sending it to fail");
+	return failure;
+}
+
+/** `target` with an enumerable getter at `key` that throws `failure`. */
+export function withGetter<T extends object>(target: T, key: PropertyKey, failure: unknown): T {
+	return Object.defineProperty(target, key, {
+		get: () => {
+			throw failure;
+		},
+		enumerable: true,
+		configurable: true,
+	});
+}
+
 /** What the boundary returns for the server function `name` whose handler returned `value`. */
 export function callServerFn(value: unknown, name?: string): Promise<Returned> {
 	return runBoundary({ context: {}, sendContext: {}, result: value } as Returned, name);
@@ -61,16 +106,15 @@ export function callServerFn(value: unknown, name?: string): Promise<Returned> {
  * iterable and stream in it has settled.
  */
 export function overTheWire(returned: Returned): { client: unknown; wire: Promise<string> } {
-	const plugins = [makeSerovalPlugin(appErrorAdapter), ...createDefaultSerovalPlugins()];
 	const records: string[] = [];
-	const options = { refs: new Map(), plugins };
+	const options = { refs: new Map(), plugins: PLUGINS };
 	let root: { result: unknown } | undefined;
 	const wire = new Promise<string>((resolve, reject) => {
 		toCrossJSONStream(
 			{ result: returned.result, error: returned.error, context: {} },
 			{
 				refs: new Map(),
-				plugins,
+				plugins: PLUGINS,
 				onParse: (node) => {
 					const record = JSON.stringify(node);
 					records.push(record);

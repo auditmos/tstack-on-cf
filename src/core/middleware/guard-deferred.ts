@@ -1,17 +1,22 @@
 /**
- * `value` with each thenable, `ReadableStream` and async iterable in it
- * replaced by a wrapper that delivers the same values, items and chunks, but
- * a failure (rejection, stream error, iterator throw) as what `onFailure`
- * returns for it.
+ * `value` with each thenable, `ReadableStream`, async iterable and sync
+ * iterable in it replaced by a wrapper that delivers the same values, items
+ * and chunks, but a failure (rejection, stream error, iterator throw) as what
+ * `onFailure` returns for it. A sync iterable is an object seroval reads
+ * through `Symbol.iterator` when it sends the result, so after the boundary
+ * returned; one it sends by its class (an array, `Map`, `Set`, a typed array
+ * it lists, …: `sentByClass`) is not one.
  *
  * The walk follows arrays, plain objects (prototype `Object.prototype` or
  * `null`), `Map` values and `Set` members, to any depth and through cycles,
- * and what a wrapper resolves or yields, and an async iterable's own
- * properties; anything else (a class instance, a `Map` key) is left as it is. A container on the way to a wrapper is copied, never
- * changed, so `value` comes back as the same object when there is nothing to
- * wrap. One source gets one wrapper, however often it is reached, so it fails
- * once. A rejected source is handled even when nothing awaits its wrapper.
- * `onFailure` is never called before `guardDeferred` returns.
+ * and what a wrapper resolves or yields, and an iterable's own properties;
+ * anything else (a class instance that is no iterable, a `Map` key) is left as
+ * it is. A container on the way to a wrapper is copied, never changed, so
+ * `value` comes back as the same object when there is nothing to wrap. One
+ * source gets one wrapper, however often it is reached, so it fails once. A
+ * rejected source is handled even when nothing awaits its wrapper.
+ * `onFailure` is never called before `guardDeferred` returns; a getter the
+ * walk reads now and that throws makes `guardDeferred` throw it, raw.
  */
 export function guardDeferred(value: unknown, onFailure: (failure: unknown) => unknown): unknown {
 	return walk(value, { onFailure, wrappers: new WeakMap() });

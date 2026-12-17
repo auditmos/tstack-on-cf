@@ -114,28 +114,47 @@ this repository:
     a throw (#52). The boundary walks the handler's value (arrays, plain
     objects, prototype `Object.prototype` or `null`, `Map` values and `Set`
     members, to any depth and through cycles, and what a wrapped value
-    resolves or yields) and wraps each thenable, async iterable and
-    `ReadableStream`. A rejection (`undefined` included), an iterator's throw
-    or a stream's error then goes through the handling above, under the
-    `requestId`, `method` and `route` read while the boundary ran: the
-    request may be over by the time the source fails. A delivered value whose
-    walk throws (a getter) is a failure too. A source reached twice gets one
-    wrapper and logs once; a rejected promise nothing awaits still logs. An
-    async iterable's own properties are walked too. Containers on the way are
-    copied, never changed, with the well-known symbols seroval sends
-    (`Symbol.iterator`, `Symbol.asyncIterator`, `Symbol.toStringTag`,
-    `Symbol.isConcatSpreadable`); a result with nothing to wrap is returned
-    as the same object. Values, items and chunks arrive as before, in order:
-    an item that is a promise stays a promise, and items after it still
-    come. Cancelling a wrapped stream cancels its source. A wrapped iterator
-    passes `next`, `return` and `throw` to its source at once, in any state,
-    so ending it early, also by seroval's dispose when Start cancels the
-    response, reaches the source's `return`. The wrapper of an async
-    generator is one too, so a server function or loader on the server can
-    still step it. The walk is `guardDeferred` in
-    `src/core/middleware/guard-deferred.ts`.
-  - The walk leaves alone a value inside anything else: a class instance, a
-    `Map` key, a `RawStream`, the body of a returned `Response`. Out of its
+    resolves or yields) and wraps each thenable, async iterable, sync
+    iterable and `ReadableStream`. A rejection (`undefined` included), an
+    iterator's throw or a stream's error then goes through the handling
+    above, under the `requestId`, `method` and `route` read while the
+    boundary ran: the request may be over by the time the source fails. A
+    delivered value whose walk throws (a getter) is a failure too. A source
+    reached twice gets one wrapper and logs once; a rejected promise nothing
+    awaits still logs. An iterable's own properties, async or sync, are
+    walked too.
+  - A sync iterable is guarded like an async one (#56): seroval reads it to
+    its end while it sends the result, after the boundary returned, so a
+    throw there, a rejecting item or an item whose walk throws becomes the
+    handling above; a throw from `[Symbol.iterator]()` itself fails sending
+    the result with its answer. A sync iterable is any object seroval reads
+    through `Symbol.iterator`: a plain object, a class instance or a
+    generator with the method, a `Map`, `Set` or typed-array subclass, an
+    iterator, `Headers`. What seroval sends by its class is left alone, as
+    its parse order (`parseObject`, `parseObjectPhase2`) says: an array, a
+    `Map`, a `Set`, a typed array it lists (not `Float16Array`), a boxed
+    string, a `Date`, a promise, an error. `sentByClass` in
+    `guard-deferred.ts` follows that code, and a table test checks each row
+    against seroval itself.
+  - A getter the walk reads while the boundary runs and that throws is
+    handled like a throw (#56): the call rejects with the handling's answer
+    under the request's id, logged once, an `AppError` whole. A source the
+    walk wrapped before it reports a later failure under the same id.
+  - Containers on the way are copied, never changed, with the well-known
+    symbols seroval sends (`Symbol.iterator`, `Symbol.asyncIterator`,
+    `Symbol.toStringTag`, `Symbol.isConcatSpreadable`); a result with
+    nothing to wrap is returned as the same object. Values, items and chunks
+    arrive as before, in order: an item that is a promise stays a promise,
+    and items after it still come. Cancelling a wrapped stream cancels its
+    source. A wrapped iterator passes `next`, `return` and `throw` to its
+    source at once, in any state, so ending it early, also by seroval's
+    dispose when Start cancels the response, reaches the source's `return`.
+    The wrapper of a generator, async or sync, is one too, so a server
+    function or loader on the server can still step it. The walk is
+    `guardDeferred` in `src/core/middleware/guard-deferred.ts`.
+  - The walk leaves alone a value inside anything else: a class instance
+    that is no iterable seroval reads, a `Map` key, a `RawStream`, the body
+    of a returned `Response`. Out of its
     reach too: an `Error` returned as a value (the handler chose to return
     it), a promise a route loader makes itself, outside a server function,
     and the arguments a client sends.
@@ -255,6 +274,13 @@ reported anything. `src/error-classes.test.ts` was the only real enforcement of
 - **Forbid promises, async iterables and streams in a server function's
   result**, by a lint rule (#52). Rejected by the owner: deferred data and
   streaming stay usable, guarded.
+- **Leave sync iterables alone, with a note in the docs** (#56). Rejected by
+  the owner: seroval reads one while it sends the result, so its throw would
+  reach the browser raw; it is guarded like an async one.
+- **A list of the iterables seroval sends by their class, written from what
+  it should do** (#56). Rejected: the list follows seroval's parse order in
+  its code, and a test checks each row against seroval, so an upgrade that
+  changes it fails a test instead of leaking.
 - **Wrap a deferred source in place**, in the containers the handler returned
   (#52). Rejected. An object a handler returns from a cache would be changed
   for every later request, its sources wrapped again under the first

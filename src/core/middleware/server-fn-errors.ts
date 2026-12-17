@@ -18,7 +18,9 @@ import { guardDeferred } from "./guard-deferred";
  *   message (SQL, credentials) never leaves the Worker
  *
  * A failure the handler's value delivers after it returned (a promise that
- * rejects, `undefined` included) is handled the same way (`guardResult`).
+ * rejects, `undefined` included, an async or sync iterable that throws, a
+ * stream that errors) is handled the same way, and so is a getter in it that
+ * throws when the boundary reads it (`guardResult`).
  *
  * `requestId` is the request's `cf-ray`, else a UUID drawn once per request:
  * the same value in the log record and on the error the client gets, also when

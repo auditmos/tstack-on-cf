@@ -9,6 +9,7 @@ import {
 	overTheWire,
 	sentFor,
 	serializationFailureOf,
+	viaPromise,
 	viaSyncIterable,
 	withGetter,
 } from "./server-fn-call.fixture";
@@ -266,6 +267,73 @@ describe("serverFnErrors on a failure while a guarded iterable makes its iterato
 			expect(failure).toBe(taken);
 			expect(client).toMatchObject({ message: "Taken", code: "CONFLICT", requestId: CF_RAY });
 			expect(errorSpy).not.toHaveBeenCalled();
+		},
+	);
+});
+
+/** Each form a source whose walk fails can take: a plain object decides the rule, the iterables follow it. */
+const BROKEN_FORMS: [string, () => object][] = [
+	["a plain object", () => ({})],
+	["a sync generator", () => (function* () {})()],
+	["an async generator", () => (async function* () {})()],
+];
+
+/** What fails in its walk: a getter the walk reads. */
+const BROKEN_SLOTS: [string, PropertyKey][] = [
+	["an own getter total", "total"],
+	["a getter Symbol.toStringTag", Symbol.toStringTag],
+];
+
+/** Two places a result reaches one value from, after the boundary ran, and where the client reads each. */
+const TWO_PLACES: [string, (bad: object) => unknown, (client: unknown) => Promise<unknown[]>][] = [
+	[
+		"two promises resolving to it",
+		(bad) => ({ a: Promise.resolve(bad), b: Promise.resolve(bad) }),
+		async (client) => [
+			(await viaPromise((client as Bag).a)).failure,
+			(await viaPromise((client as Bag).b)).failure,
+		],
+	],
+	[
+		"a sync iterable's item, then a promise resolving to it",
+		(bad) => ({
+			rows: {
+				*[Symbol.iterator]() {
+					yield bad;
+				},
+			},
+			later: Promise.resolve(bad),
+		}),
+		async (client) => [
+			viaSyncIterable((client as Bag).rows).failure,
+			(await viaPromise((client as Bag).later)).failure,
+		],
+	],
+];
+
+describe("serverFnErrors on a source whose wrapper could not be built, reached twice", () => {
+	it.each(
+		BROKEN_FORMS.flatMap(([form, make]) =>
+			BROKEN_SLOTS.flatMap(([slot, key]) =>
+				TWO_PLACES.map(
+					([places, result, read]) => [form, slot, places, make, key, result, read] as const,
+				),
+			),
+		),
+	)(
+		"%s with %s, reached through %s: both places fail with the 500 INTERNAL AppError, one record each, as a plain object does",
+		async (_form, _slot, _places, make, key, result, read) => {
+			const bad = withGetter(make(), key, new Error(LEAK));
+			const { client, wire } = overTheWire(await callServerFn(result(bad)));
+			const failures = await read(client);
+			const sentWire = await wire;
+
+			for (const failure of failures) {
+				expect(failure).toBeInstanceOf(AppError);
+				expect(failure).toMatchObject({ ...INTERNAL, requestId: CF_RAY });
+			}
+			expect(sentWire).not.toContain(DATABASE_PASSWORD);
+			expect(errorSpy).toHaveBeenCalledTimes(2);
 		},
 	);
 });

@@ -13,7 +13,8 @@
  * anything else (a class instance that is no iterable, a `Map` key) is left as
  * it is. A container on the way to a wrapper is copied, never changed, so
  * `value` comes back as the same object when there is nothing to wrap. One
- * source gets one wrapper, however often it is reached, so it fails once. A
+ * source gets one wrapper, however often it is reached, so it fails once; one
+ * whose wrapper cannot be built fails at each place, as a plain object does. A
  * rejected source is handled even when nothing awaits its wrapper.
  * `onFailure` is never called before `guardDeferred` returns; a getter the
  * walk reads now and that throws makes `guardDeferred` throw it, raw.
@@ -361,12 +362,29 @@ type Steps = Partial<Record<"next" | "return" | "throw", (...args: unknown[]) =>
  * (`guardSteps`), for a caller on the server. Else each iterator it makes
  * guards one `source` makes; a failure until it is made (calling
  * `[protocol]()`, reading what that returned) is `onFailure`'s too. It is
- * registered as `source`'s wrapper before the
- * properties are walked, so a property leading back to `source` gets it.
+ * registered as `source`'s wrapper before the properties are walked, so a
+ * property leading back to `source` gets it; when building it fails, it is
+ * unregistered, so each place reaching `source` reads it again and fails, as
+ * a plain object's walk does.
  */
 function guardIterable(source: object, protocol: Protocol, session: Session): object {
 	const wrapper = {};
 	session.wrappers.set(source, wrapper);
+	try {
+		return buildIterable(wrapper, source, protocol, session);
+	} catch (failure) {
+		session.wrappers.delete(source);
+		throw failure;
+	}
+}
+
+/** Gives `wrapper` what `guardIterable` says, reading `source` once. */
+function buildIterable(
+	wrapper: object,
+	source: object,
+	protocol: Protocol,
+	session: Session,
+): object {
 	const own = source as Steps;
 	const isIterator = typeof own.next === "function";
 	if (isIterator) guardSteps(wrapper, own, protocol, session);

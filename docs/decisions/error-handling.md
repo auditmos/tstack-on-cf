@@ -122,7 +122,9 @@ this repository:
     delivered value whose walk throws (a getter) is a failure too. A source
     reached twice gets one wrapper and logs once; a rejected promise nothing
     awaits still logs. An iterable's own properties, async or sync, are
-    walked too.
+    walked too. When that walk throws, the wrapper is not built, and each
+    place that reaches the iterable reads it again and fails, one record
+    each, as a plain object whose walk throws does (#56).
   - A sync iterable is guarded like an async one (#56): seroval reads it to
     its end while it sends the result, after the boundary returned, so a
     throw there, a rejecting item or an item whose walk throws becomes the

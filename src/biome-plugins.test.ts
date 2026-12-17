@@ -112,6 +112,8 @@ const TS_IGNORE_BLOCK = "/* @ts-ignore */\nexport const probe = 1;\n";
 
 // `general.md` says lint rejects `@ts-ignore`; Biome's `recommended` preset only
 // warns, and warnings exit 0. Each path is a place biome.json overrides rules.
+// The positions the rule misses (a JSX child, the end of a line) fail
+// src/ts-ignore.test.ts instead.
 describe("noTsIgnore rule", () => {
 	it("is an error at the top level of biome.json and in no override", () => {
 		const config = JSON.parse(readFileSync(join(ROOT, "biome.json"), "utf8")) as {

@@ -25,8 +25,8 @@ interface ErrorRecord {
 
 /**
  * The env's secret values worth redacting, each also percent-encoded (the
- * form a connection string carries it in), longest first, so a secret
- * containing another is replaced whole. The length bound is on the stored value.
+ * form a connection string carries it in). The length bound is on the stored
+ * value. Order does not matter: `redact` finds every form on the original text.
  */
 function secretValues(env: unknown): string[] {
 	if (typeof env !== "object" || env === null) return [];
@@ -38,7 +38,7 @@ function secretValues(env: unknown): string[] {
 			values.push(value, ...encodedForm(value));
 		}
 	}
-	return values.sort((a, b) => b.length - a.length);
+	return values;
 }
 
 /** `encodeURIComponent(value)` where it differs; none for a lone surrogate, which has no encoded form. */
@@ -51,10 +51,91 @@ function encodedForm(value: string): string[] {
 	}
 }
 
-function redact(text: string, secrets: string[]): string {
-	let out = text;
-	for (const secret of secrets) out = out.replaceAll(secret, "[redacted]");
-	return out;
+/** A half-open range of a logged text to redact. */
+interface Span {
+	start: number;
+	end: number;
+}
+
+/** Drizzle's message for a failed query: `Failed query: <SQL>\nparams: <values>`. */
+const FAILED_QUERY = "Failed query: ";
+const QUERY_PARAMS = "\nparams: ";
+
+/**
+ * Where the parameters start: just past the first `\nparams: ` that follows a
+ * `Failed query: `, or past the first `\nparams: ` at all when the text is
+ * known to come after one. -1 when there is none.
+ */
+function paramsStart(text: string, afterFailedQuery = false): number {
+	const query = afterFailedQuery ? 0 : text.indexOf(FAILED_QUERY);
+	if (query === -1) return -1;
+	const params = text.indexOf(QUERY_PARAMS, afterFailedQuery ? 0 : query + FAILED_QUERY.length);
+	return params === -1 ? -1 : params + QUERY_PARAMS.length;
+}
+
+/** A failed query's parameters in a logged text: everything after its `params: `. The SQL stays. */
+function paramSpans(text: string): Span[] {
+	const start = paramsStart(text);
+	return start === -1 ? [] : [{ start, end: text.length }];
+}
+
+/**
+ * A stack keeps its frames: each verbatim occurrence of the message loses only
+ * its own parameters, and a `\nparams: ` elsewhere after a failed query loses
+ * everything after it. Without the message verbatim, everything after
+ * `params: ` goes, frames included, since the end of the parameters is unknown.
+ */
+function stackParamSpans(stack: string, message: string): Span[] {
+	const inMessage = paramsStart(message);
+	if (inMessage === -1 || !stack.includes(message)) return paramSpans(stack);
+
+	const spans: Span[] = [];
+	let from = 0;
+	for (let at = stack.indexOf(message); at !== -1; at = stack.indexOf(message, from)) {
+		const stray = paramsStart(stack.slice(from, at), from > 0);
+		if (stray !== -1) return [...spans, { start: from + stray, end: stack.length }];
+		spans.push({ start: at + inMessage, end: at + message.length });
+		from = at + message.length;
+	}
+	const stray = paramsStart(stack.slice(from), true);
+	return stray === -1 ? spans : [...spans, { start: from + stray, end: stack.length }];
+}
+
+/**
+ * Every character that belongs to an occurrence of a secret (any of its forms)
+ * is redacted, and so is every character of `withheld` (a query's parameters).
+ * Occurrences are found on the original text, overlapping ones of one value
+ * included, so no secret's tail survives another's replacement. Spans that
+ * share a character become one `[redacted]`; those that only touch stay separate.
+ */
+function redact(text: string, secrets: string[], withheld: Span[] = []): string {
+	const spans: Span[] = [...withheld];
+	for (const secret of secrets) {
+		for (let at = text.indexOf(secret); at !== -1; at = text.indexOf(secret, at + 1)) {
+			spans.push({ start: at, end: at + secret.length });
+		}
+	}
+	spans.sort((a, b) => a.start - b.start);
+
+	const merged: Span[] = [];
+	for (const span of spans) {
+		const last = merged.at(-1);
+		if (last && span.start < last.end) last.end = Math.max(last.end, span.end);
+		else merged.push({ ...span });
+	}
+
+	let out = "";
+	let from = 0;
+	for (const { start, end } of merged) {
+		out += `${text.slice(from, start)}[redacted]`;
+		from = end;
+	}
+	return out + text.slice(from);
+}
+
+/** A logged text without its secrets and without a failed query's parameters. */
+function redactLogged(text: string, secrets: string[]): string {
+	return redact(text, secrets, paramSpans(text));
 }
 
 /**
@@ -114,16 +195,22 @@ function errorName(error: Error): string {
 	return className ?? "Error";
 }
 
-/** Redacted before `JSON.stringify`: a secret with a `"` or `\` would no longer match once escaped. */
+/**
+ * Redacted before `JSON.stringify`: a secret with a `"` or `\` would no longer
+ * match once escaped. A failed query's parameters go too; the stack keeps its
+ * frames (`stackParamSpans`), found with the message as it was read.
+ */
 function describeError(error: unknown, secrets: string[]): ErrorRecord {
 	if (!isError(error)) {
-		return { name: "NonError", message: redact(describeValue(error), secrets) };
+		return { name: "NonError", message: redactLogged(describeValue(error), secrets) };
 	}
 	const stack = nonEmptyString(readField(error, "stack"));
+	const name = errorName(error);
+	const message = describeValue(readField(error, "message"));
 	return {
-		name: redact(errorName(error), secrets),
-		message: redact(describeValue(readField(error, "message")), secrets),
-		...(stack ? { stack: redact(stack, secrets) } : {}),
+		name: redactLogged(name, secrets),
+		message: redactLogged(message, secrets),
+		...(stack ? { stack: redact(stack, secrets, stackParamSpans(stack, message)) } : {}),
 	};
 }
 
@@ -141,7 +228,7 @@ export function redactedErrorMessage(error: unknown, env: unknown): string {
  * JSON string. It carries the correlation id, the method and the matched route
  * pattern, never the URL, headers or body; the values of the env's
  * {@link SECRET_NAMES} of 8 or more characters become `[redacted]`, raw and
- * percent-encoded.
+ * percent-encoded, and so do a failed Drizzle query's parameters.
  */
 export function logUnhandledError(
 	error: unknown,

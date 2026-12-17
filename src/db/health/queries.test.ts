@@ -1,3 +1,4 @@
+import { DrizzleQueryError } from "drizzle-orm/errors";
 import { vi } from "vitest";
 import { SECRET_NAMES } from "@/core/unhandled-error";
 
@@ -112,6 +113,25 @@ describe("checkDatabase", () => {
 		);
 
 		expect(line.error).toBe("auth [redacted] failed for postgres://u:[redacted]@db");
+	});
+
+	it("logs a failed query's SQL without its parameters", async () => {
+		const line = await loggedLine(
+			new DrizzleQueryError("select 1 where a = $1", ["ada@example.com"]),
+		);
+
+		expect(line.error).toBe("Failed query: select 1 where a = $1\nparams: [redacted]");
+	});
+
+	it("redacts an overlapping username and password whole, leaving no tail", async () => {
+		const env = {
+			...ENV,
+			DATABASE_USERNAME: "abcdefgh12345678",
+			DATABASE_PASSWORD: "12345678ijklmnop",
+		};
+		const line = await loggedLine(new Error("auth abcdefgh12345678ijklmnop"), env);
+
+		expect(line.error).toBe("auth [redacted]");
 	});
 
 	// Every secret, raw and encoded, at the 8-character bound on the stored value,

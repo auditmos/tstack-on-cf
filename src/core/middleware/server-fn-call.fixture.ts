@@ -48,7 +48,7 @@ export async function runBoundary(given: Returned, name = "listClients"): Promis
 }
 
 /** The plugins Start sends a server function's answer with: the app's adapters ahead of the router's. */
-const PLUGINS = [makeSerovalPlugin(appErrorAdapter), ...createDefaultSerovalPlugins()];
+export const PLUGINS = [makeSerovalPlugin(appErrorAdapter), ...createDefaultSerovalPlugins()];
 
 /**
  * What Start sends for a call that rejected with `error` (`toCrossJSONAsync`

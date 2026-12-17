@@ -1,4 +1,5 @@
-import { render } from "@testing-library/react";
+import { CatchBoundary } from "@tanstack/react-router";
+import { render, screen } from "@testing-library/react";
 import { ErrorPageTheme, ThemeProvider } from "@/components/theme";
 import { preferColorScheme } from "@/dom-shims";
 
@@ -52,6 +53,49 @@ const normalPage = (children: React.ReactNode) => (
 	</ThemeProvider>
 );
 
+/** What `DOMTokenList` refuses inside a token: ASCII whitespace. */
+const ASCII_WHITESPACE = [" ", "\t", "\n", "\f", "\r"];
+
+/** Whitespace beyond ASCII, which a class name may hold. */
+const OTHER_WHITESPACE = ["\u00a0", "\u2003", "\u3000"];
+
+/** Each character alone, before a theme, after each theme and between words. */
+function cases(characters: string[]): { stored: string; label: string; system: Scheme }[] {
+	return characters
+		.flatMap((c) => [c, `${c}dark`, `dark${c}`, `light${c}`, `system${c}`, `a${c}b`])
+		.flatMap((stored) => SCHEMES.map((system) => ({ stored, label: visible(stored), system })));
+}
+
+/** A test name that shows every character, `"\u00a0"` rather than a blank. */
+function visible(value: string): string {
+	return JSON.stringify(value).replace(
+		/[^\x20-\x7e]/g,
+		(c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`,
+	);
+}
+
+/**
+ * Renders the error page under the router's own boundary, as the root route
+ * has it, and returns what escaped the page: an error the router would answer
+ * by rendering the error page again.
+ */
+function renderUnderRootBoundary(): unknown[] {
+	const escaped: unknown[] = [];
+	root.className = "";
+	render(
+		<CatchBoundary
+			getResetKey={() => 0}
+			onCatch={(error) => escaped.push(error)}
+			errorComponent={() => null}
+		>
+			<ErrorPageTheme>
+				<p>Something went wrong</p>
+			</ErrorPageTheme>
+		</CatchBoundary>,
+	);
+	return escaped;
+}
+
 describe("ErrorPageTheme", () => {
 	beforeEach(() => {
 		localStorage.clear();
@@ -85,5 +129,43 @@ describe("ErrorPageTheme", () => {
 			expect(onNormalPage).not.toBe("");
 			expect(htmlClassUnder(errorPage)).toBe(onNormalPage);
 		});
+	});
+
+	// `ThemeProvider` puts the stored value on `<html>` with `classList.add`,
+	// which throws for a token holding ASCII whitespace. On the normal page that
+	// throw brings up the error page; if it escaped the error page too, the
+	// router would render the error page again, and fail again, without end.
+	describe("keeps the error page up whatever ui-theme holds", () => {
+		beforeEach(() => {
+			// React reports each error a boundary catches on console.error.
+			vi.spyOn(console, "error").mockImplementation(() => {});
+		});
+
+		afterEach(() => {
+			vi.restoreAllMocks();
+		});
+
+		it.each(cases(ASCII_WHITESPACE))(
+			"ui-theme $label, system $system: nothing escapes, <html> gets no theme class",
+			({ stored, system }) => {
+				choose(stored, system);
+
+				expect(renderUnderRootBoundary()).toEqual([]);
+				expect(screen.queryByText("Something went wrong")).not.toBeNull();
+				expect(root.className).toBe("");
+			},
+		);
+
+		it.each(cases(OTHER_WHITESPACE))(
+			"ui-theme $label, system $system: nothing escapes, <html> as on the normal page",
+			({ stored, system }) => {
+				choose(stored, system);
+				const onNormalPage = htmlClassUnder(normalPage);
+
+				expect(renderUnderRootBoundary()).toEqual([]);
+				expect(screen.queryByText("Something went wrong")).not.toBeNull();
+				expect(root.className).toBe(onNormalPage);
+			},
+		);
 	});
 });

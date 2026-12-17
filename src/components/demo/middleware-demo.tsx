@@ -10,17 +10,8 @@ import { examplefunction } from "@/core/functions/example-functions";
 export function MiddlewareDemo() {
 	const [inputValue, setInputValue] = React.useState("Hello TanStack Start!");
 
-	const mutation = useMutation({
-		mutationFn: examplefunction,
-		onSuccess: (data) => {
-			// biome-ignore lint/suspicious/noConsole: demo logs for server function execution flow
-			console.log("Client: Server function executed successfully:", data);
-		},
-		onError: (error) => {
-			// biome-ignore lint/suspicious/noConsole: demo logs for server function execution flow
-			console.error("Client: Server function failed:", error);
-		},
-	});
+	// The outcome is shown below; the server's JSON log lines are the demo's log.
+	const mutation = useMutation({ mutationFn: examplefunction });
 
 	const handleExecute = () => {
 		mutation.mutate({

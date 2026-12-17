@@ -123,6 +123,16 @@ describe("serverFnErrors on a result holding a getter that throws", () => {
 		expect(thrown).toMatchObject(INTERNAL);
 		expect(thrown.requestId).toMatch(UUID);
 		expect(loggedRecords()).toEqual([expect.objectContaining({ requestId: thrown.requestId })]);
+
+		// A second server function failing in the same request draws no new id.
+		const again = (await failureOf(
+			callServerFn(withGetter({}, "y", new Error(LEAK)), "other"),
+		)) as AppError;
+		expect(again.requestId).toBe(thrown.requestId);
+		expect(loggedRecords().map((record) => record.requestId)).toEqual([
+			thrown.requestId,
+			thrown.requestId,
+		]);
 	});
 
 	it("an AppError from a getter: the call rejects with it whole, with the request's id, and nothing is logged", async () => {

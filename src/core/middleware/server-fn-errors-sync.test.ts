@@ -297,10 +297,37 @@ describe("serverFnErrors on a result holding a sync iterable that throws", () =>
 		const failure = serializationFailureOf(await callServerFn({ rows }));
 		const { wire, client } = await sentFor(failure);
 
+		expect(client).toBeInstanceOf(AppError);
 		expect(client).toMatchObject({ ...INTERNAL, requestId: CF_RAY });
+		expect(wire).not.toContain("Failed query");
 		expect(wire).not.toContain(DATABASE_PASSWORD);
-		expect(loggedRecords()).toHaveLength(1);
+		expect(loggedRecords()).toEqual([
+			expect.objectContaining({ requestId: CF_RAY, route: "serverFn:listClients" }),
+		]);
 	});
+
+	it.each([
+		["a cf-ray", CF_RAY],
+		["no cf-ray", null],
+	])(
+		"returned by a server function that returns another's guarded result, with %s: one record, under the client's requestId",
+		async (_label, cfRay) => {
+			startRequest(cfRay);
+			const inner = await callServerFn({ rows: new Rows(new Error(LEAK)) }, "inner");
+			const { client, wire } = overTheWire(await callServerFn(inner.result, "outer"));
+			const got = viaSyncIterable(rowsOf(client));
+			await wire;
+
+			const failure = got.failure as AppError;
+			expect(got.before).toEqual([1]);
+			expect(failure).toMatchObject(INTERNAL);
+			if (cfRay === null) expect(failure.requestId).toMatch(/^[0-9a-f-]{36}$/);
+			else expect(failure.requestId).toBe(cfRay);
+			expect(loggedRecords()).toEqual([
+				expect.objectContaining({ requestId: failure.requestId, route: "serverFn:inner" }),
+			]);
+		},
+	);
 });
 
 /** Every step of a sync iterable, to the one that ends it, each value settled. */

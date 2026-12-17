@@ -57,7 +57,7 @@
 			"suspicious": {
 				"noExplicitAny": "error",
 				"noTsIgnore": "error",
-				"noConsole": "warn"
+				"noConsole": "error"
 			}
 		}
 	},
@@ -91,8 +91,18 @@
 			}
 		},
 		{
-			"includes": ["src/**", "!**/*.test.ts", "!**/*.test.tsx"],
+			"includes": ["src/**", "!**/*.test.ts", "!**/*.test.tsx", "!**/*.fixture.ts"],
 			"plugins": ["./.biome-plugins/no-raw-throw.grit"]
+		},
+		{
+			"includes": [
+				"src/**",
+				"!src/core/errors.ts",
+				"!**/*.test.ts",
+				"!**/*.test.tsx",
+				"!**/*.fixture.ts"
+			],
+			"plugins": ["./.biome-plugins/no-error-subclass.grit"]
 		},
 		{
 			"includes": [

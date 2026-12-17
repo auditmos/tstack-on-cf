@@ -1,0 +1,19 @@
+language js
+
+`extends $base` as $heritage where {
+	$base <: or {
+		`Error`,
+		`TypeError`,
+		`RangeError`,
+		`SyntaxError`,
+		`ReferenceError`,
+		`EvalError`,
+		`URIError`,
+		`AggregateError`,
+		`AppError`,
+		`InvariantError`,
+		`ApiError`,
+		`HTTPException`
+	},
+	register_diagnostic(span=$heritage, message="Only `src/core/errors.ts` defines error classes: throw `AppError` for an expected failure, `InvariantError` for a wiring mistake.")
+}

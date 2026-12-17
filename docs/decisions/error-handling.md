@@ -351,7 +351,8 @@ this repository:
   `newResponse`, and **(2026-12-17)** a middleware that returns
   `new Response(…)` or `Response.json(…)` itself; a `Response` built as an
   `HTTPException`'s `res` stays allowed. A middleware is a function of two
-  parameters, the context first. Biome's
+  parameters, the context first; a context named `c` is reported in any
+  function there, one parameter or two (`async (c) => c.json(…)`). Biome's
   `noConsole` is an error in app source; a console call that stays is a
   deliberate structured log line (`JSON.stringify`, redacted when it carries
   an error) with a `biome-ignore` naming why. The plugins match syntax, not
@@ -560,7 +561,10 @@ a branch on every call.
     (`extends errors.Base`) passes.
   - `no-middleware-json-response` only sees `src/hono/middleware/`, so
     middleware written inline in an endpoint file is not checked. It knows a
-    middleware by its shape, two parameters, the context first (2026-12-17):
+    middleware by its shape, two parameters, the context first (2026-12-17),
+    and a context named `c` in any function, so `async (c) => c.json(…)` and
+    a one-parameter helper `(c) => c.text(…)` are reported, while one whose
+    context has another name (`(ctx) => ctx.json(…)`) passes, and so do
     a middleware whose context is destructured (`async ({ json }, next)`),
     one that assigns `c.res`, and a two-parameter helper that is no
     middleware but returns `Response.json()` (it is reported) are review's.

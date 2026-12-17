@@ -174,8 +174,19 @@ import { HTTPException } from "hono/http-exception";
 
 // A middleware is a function of two parameters, the context first, whatever
 // the context is named (#44, point 9, as amended on 2026-12-17); it answers
-// through its context or returns a `Response` it built itself.
+// through its context or returns a `Response` it built itself. A context named
+// `c` is reported in any function, one parameter or two.
 const OTHER_RESPONSES = [
+	{
+		form: "c.json() in a one-parameter middleware",
+		source: `export const probe = async (c: Context) => c.json({ error: "x" }, 401);`,
+	},
+	{
+		form: "c.text() returned by a one-parameter helper",
+		source: `export const deny = (c: Context) => {
+	return c.text("x", 401);
+};`,
+	},
 	{
 		form: "ctx.json() in an arrow whose context is ctx",
 		source: `export const probe = async (ctx, next) => {

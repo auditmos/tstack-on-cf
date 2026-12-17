@@ -9,8 +9,12 @@ import {
 	LEAK,
 	overTheWire,
 	rejectSoon,
+	sentFor,
+	serializationFailureOf,
+	viaIterable,
 	viaPromise,
 	viaSyncIterable,
+	withGetter,
 } from "./server-fn-call.fixture";
 
 // The wrapper of an async iterable gives what its source gives without the
@@ -303,4 +307,152 @@ describe("row 3: Symbol.asyncDispose", () => {
 		expect(JSON.stringify(failure)).not.toContain(DATABASE_PASSWORD);
 		expect(errorSpy).toHaveBeenCalledTimes(1);
 	});
+});
+
+/** A promise that resolves with `value` after `ms` milliseconds. */
+function resolveSoon(value: unknown, ms: number): Promise<unknown> {
+	return new Promise((resolve) => {
+		setTimeout(() => resolve(value), ms);
+	});
+}
+
+/** Each way making an async iterable's iterator fails: everything up to the iterator (#56). */
+const MADE: [string, (failure: unknown) => unknown][] = [
+	[
+		"throws",
+		(failure) => {
+			throw failure;
+		},
+	],
+	["is undefined", () => undefined],
+	["is null", () => null],
+	[
+		"has a get return() that throws",
+		(failure) =>
+			withGetter({ next: async () => ({ done: true, value: undefined }) }, "return", failure),
+	],
+];
+
+/** An async iterable whose `[Symbol.asyncIterator]()` fails as `made` says, with `failure`. */
+function failingToMake(made: (failure: unknown) => unknown, failure: unknown): object {
+	return { [Symbol.asyncIterator]: () => made(failure) };
+}
+
+/** Where a value is sent after the first record: a failure there can no longer fail the call. */
+const LATER: Position[] = [
+	...POSITIONS.filter(([label]) => label !== "at the root"),
+	[
+		"as a sync iterable's item, in what a promise resolves to",
+		(value) => ({
+			later: Promise.resolve({
+				pages: {
+					*[Symbol.iterator]() {
+						yield { rows: value };
+					},
+				},
+			}),
+		}),
+		async (client) => {
+			const pages = ((await (client as Bag).later) as Bag).pages;
+			const [first] = Array.from(pages as Iterable<Bag>);
+			return first?.rows;
+		},
+	],
+];
+
+/** Where a value is sent with the first record: a failure there still fails the call (#56). */
+const FIRST_RECORD: [string, (value: unknown) => unknown][] = [
+	["at the root", (value) => ({ rows: value })],
+	[
+		"as a sync iterable's item, at the root",
+		(value) => ({
+			pages: {
+				*[Symbol.iterator]() {
+					yield { rows: value };
+				},
+			},
+		}),
+	],
+];
+
+describe("row 4: an async iterable whose [Symbol.asyncIterator]() fails, sent after the first record", () => {
+	it("the row: `other` arrives, `later` resolves to an object, reading its items rejects with the 500 INTERNAL AppError, one record", async () => {
+		const items = failingToMake(MADE[0]?.[1] ?? expect.fail("no form"), new Error(LEAK));
+		const { client, wire } = overTheWire(
+			await callServerFn({ other: resolveSoon({ n: 0 }, 5), later: Promise.resolve({ items }) }),
+		);
+		const sent = await wire;
+		const later = await (client as Bag).later;
+		const { before, failure } = await viaIterable((later as Bag).items);
+
+		expect(await (client as Bag).other).toEqual({ n: 0 });
+		expect(typeof later).toBe("object");
+		expect(before).toEqual([]);
+		expect(failure).toBeInstanceOf(AppError);
+		expect(failure).toMatchObject(INTERNAL);
+		expect(sent).not.toContain("Failed query");
+		expect(sent).not.toContain(DATABASE_PASSWORD);
+		expect(errorSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it.each(
+		MADE.flatMap(([form, made]) =>
+			LATER.map(([where, hold, read]) => [form, where, made, hold, read] as const),
+		),
+	)(
+		"one whose iterator %s, %s: the rest arrives, reading it rejects with the 500 INTERNAL AppError, never the message, one record",
+		async (_form, _where, made, hold, read) => {
+			const { client, wire } = overTheWire(
+				await callServerFn(hold(failingToMake(made, new Error(LEAK)))),
+			);
+			const sent = await wire;
+			const { before, failure } = await viaIterable(await read(client));
+
+			expect(before).toEqual([]);
+			expect(failure).toBeInstanceOf(AppError);
+			expect(failure).toMatchObject(INTERNAL);
+			expect(sent).not.toContain(DATABASE_PASSWORD);
+			expect(errorSpy).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it.each(LATER)(
+		"%s, an AppError thrown making it: reading it rejects with that AppError whole, with requestId, not logged",
+		async (_where, hold, read) => {
+			const taken = new AppError("Taken", "CONFLICT", 409, "email");
+			const { client, wire } = overTheWire(
+				await callServerFn(hold(failingToMake(MADE[0]?.[1] ?? expect.fail("no form"), taken))),
+			);
+			await wire;
+			const { failure } = await viaIterable(await read(client));
+
+			expect(failure).toBeInstanceOf(AppError);
+			expect(failure).toMatchObject({
+				message: "Taken",
+				code: "CONFLICT",
+				status: 409,
+				requestId: CF_RAY,
+			});
+			expect(errorSpy).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each(
+		MADE.flatMap(([form, made]) =>
+			FIRST_RECORD.map(([where, hold]) => [form, where, made, hold] as const),
+		),
+	)(
+		"one whose iterator %s, %s, sent with the first record: sending fails with the 500 INTERNAL AppError, one record, as before",
+		async (_form, _where, made, hold) => {
+			const failure = serializationFailureOf(
+				await callServerFn(hold(failingToMake(made, new Error(LEAK)))),
+			);
+			const { wire, client } = await sentFor(failure);
+
+			expect(client).toBeInstanceOf(AppError);
+			expect(client).toMatchObject(INTERNAL);
+			expect(wire).not.toContain(DATABASE_PASSWORD);
+			expect(errorSpy).toHaveBeenCalledTimes(1);
+		},
+	);
 });

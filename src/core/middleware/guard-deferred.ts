@@ -24,13 +24,25 @@ import { sentByClass, sentSymbols } from "./seroval-sends";
  * walk reads now and that throws makes `guardDeferred` throw it, raw.
  */
 export function guardDeferred(value: unknown, onFailure: (failure: unknown) => unknown): unknown {
-	return walk(value, { onFailure, wrappers: new WeakMap() });
+	return walk(value, { onFailure, wrappers: new WeakMap(), late: false });
 }
 
 interface Session {
 	onFailure: (failure: unknown) => unknown;
 	/** The wrapper made for each source, so a source reached twice fails once. */
 	wrappers: WeakMap<object, unknown>;
+	/**
+	 * Whether what is walked is sent after the first record: a promise's
+	 * value, an async iterable's item, a stream's chunk, and what they hold.
+	 * There seroval meeting a throw breaks the whole response, as the call has
+	 * been answered, where in the first record it fails the call.
+	 */
+	late: boolean;
+}
+
+/** `session` for what is sent after the first record. */
+function later(session: Session): Session {
+	return session.late ? session : { ...session, late: true };
 }
 
 type ContainerKind = "array" | "object" | "map" | "set";
@@ -243,7 +255,10 @@ function guardStream(source: ReadableStream<unknown>, session: Session): Readabl
 				try {
 					reader ??= source.getReader();
 					const read = await reader.read();
-					chunk = { done: read.done, value: read.done ? undefined : walk(read.value, session) };
+					chunk = {
+						done: read.done,
+						value: read.done ? undefined : walk(read.value, later(session)),
+					};
 				} catch (failure) {
 					controller.error(session.onFailure(failure));
 					return;
@@ -271,14 +286,16 @@ type Steps = Partial<Record<"next" | "return" | "throw", (...args: unknown[]) =>
  * class reading a private field works). It has `source`'s
  * `Symbol.asyncDispose`, guarded (`guardDispose`), when `source` has one, so
  * `await using` on the server takes it. When `source` is its own iterator
- * (a generator), so is the wrapper: it has the `next`, `return` and `throw` that `source` has
- * (`guardSteps`), for a caller on the server. Else each iterator it makes
- * guards one `source` makes; a failure until it is made (calling
- * `[protocol]()`, reading what that returned) is `onFailure`'s too. It is
- * registered as `source`'s wrapper before the properties are walked, so a
- * property leading back to `source` gets it; when building it fails, it is
- * unregistered, so each place reaching `source` reads it again and fails, as
- * a plain object's walk does.
+ * (a generator), so is the wrapper: it has the `next`, `return` and `throw`
+ * that `source` has (`guardSteps`), for a caller on the server. Else each
+ * iterator it makes guards one `source` makes; a failure until it is made
+ * (calling `[protocol]()`, reading what that returned) is `onFailure`'s too,
+ * thrown. An async one sent after the first record (`Session.late`) rejects
+ * its first step with it instead (`failedIterator`), so the rest of the
+ * result still arrives. It is registered as `source`'s wrapper before the
+ * properties are walked, so a property leading back to `source` gets it;
+ * when building it fails, it is unregistered, so each place reaching
+ * `source` reads it again and fails, as a plain object's walk does.
  */
 function guardIterable(source: object, protocol: Protocol, session: Session): object {
 	const wrapper = {};
@@ -317,7 +334,10 @@ function buildIterable(
 				hide(iterator, read, () => iterator);
 				return guardSteps(iterator, made, read, session);
 			} catch (failure) {
-				throw session.onFailure(failure);
+				const answer = session.onFailure(failure);
+				// Sent after the first record, a throw would break the whole response: it fails the iteration.
+				if (read === Symbol.asyncIterator && session.late) return failedIterator(answer);
+				throw answer;
 			}
 		});
 	}
@@ -352,6 +372,24 @@ function guardDispose(wrapper: object, source: object, session: Session): void {
 }
 
 /**
+ * An async iterator whose first step rejects with `answer`, `onFailure`'s
+ * answer to a failure while making it, and is done after, as a generator
+ * that threw before its first `yield`.
+ */
+function failedIterator(answer: unknown): object {
+	let failed = false;
+	const iterator = {};
+	hide(iterator, Symbol.asyncIterator, () => iterator);
+	hide(iterator, "next", async () => {
+		if (failed) return { done: true, value: undefined };
+		failed = true;
+		throw answer;
+	});
+	hide(iterator, "return", async (value?: unknown) => ({ done: true, value }));
+	return iterator;
+}
+
+/**
  * Gives `target` the `next`, `return` and `throw` that `iterator` has, async
  * for `Symbol.asyncIterator`. Each calls `iterator`'s at once, whatever state a
  * step before it is in, so ending early reaches the source straight away. Its
@@ -382,7 +420,7 @@ function guardSteps(target: object, iterator: Steps, protocol: Protocol, session
 					}
 				: async (...args: unknown[]) => {
 						try {
-							return walkedStep(await call(args), session);
+							return walkedStep(await call(args), later(session));
 						} catch (failure) {
 							throw session.onFailure(failure);
 						}
@@ -423,7 +461,7 @@ function hide(target: object, key: PropertyKey, value: unknown): void {
 function guardThenable(source: PromiseLike<unknown>, session: Session): Promise<unknown> {
 	const guarded = (async () => {
 		try {
-			return walk(await source, session);
+			return walk(await source, later(session));
 		} catch (failure) {
 			throw session.onFailure(failure);
 		}

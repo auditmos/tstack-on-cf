@@ -6,8 +6,9 @@
  * colour scheme the user prefers, and it then remembers the answer in
  * `localStorage`. None of that is what a component test asserts on — these
  * stubs only stop the components throwing before they render. The preference
- * answers "light", so a test that cares about the system theme is stating it
- * rather than inheriting it.
+ * answers "light" unless a test states otherwise with `preferColorScheme`, so a
+ * test that cares about the system theme is stating it rather than inheriting
+ * it.
  */
 
 class NoopResizeObserver implements ResizeObserver {
@@ -18,9 +19,30 @@ class NoopResizeObserver implements ResizeObserver {
 
 globalThis.ResizeObserver ??= NoopResizeObserver;
 
+type ColorScheme = "light" | "dark";
+
+let preferredColorScheme: ColorScheme = "light";
+
+/**
+ * States the system colour scheme the stubbed `matchMedia` reports. Lasts until
+ * the test ends: the hook below puts "light" back after each test.
+ */
+export function preferColorScheme(scheme: ColorScheme): void {
+	preferredColorScheme = scheme;
+}
+
+afterEach(() => {
+	preferredColorScheme = "light";
+});
+
+/** Only `(prefers-color-scheme: …)` can match; every other query answers false. */
+function matchesQuery(query: string): boolean {
+	return query.replace(/\s+/g, "") === `(prefers-color-scheme:${preferredColorScheme})`;
+}
+
 function stubMediaQueryList(query: string): MediaQueryList {
 	const list: MediaQueryList = {
-		matches: false,
+		matches: matchesQuery(query),
 		media: query,
 		onchange: null,
 		addEventListener: () => {},

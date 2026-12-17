@@ -5,7 +5,7 @@ import { createHono } from "./factory";
 /**
  * Every 404 `apiHono` answers is the contract's error body (#53): an unmatched
  * path, a wrong method, a trailing slash, and a handler's `c.notFound()` all
- * answer `{ error: "Not found", code: "NOT_FOUND", requestId }` as JSON, with
+ * answer `{ error: "Not Found", code: "NOT_FOUND", requestId }` as JSON, with
  * the `requestId` the response's `X-Request-Id` carries, and log nothing.
  * Not covered here: paths outside `/api`, which the Worker hands to the
  * application (`src/server.worker.test.ts`).
@@ -60,7 +60,7 @@ describe("apiHono not found", () => {
 			expect(res.headers.get("content-type")).toBe("application/json");
 			const requestId = res.headers.get("x-request-id");
 			expect(requestId).toMatch(/^[\w-]+$/);
-			expect(await res.json()).toStrictEqual({ error: "Not found", code: "NOT_FOUND", requestId });
+			expect(await res.json()).toStrictEqual({ error: "Not Found", code: "NOT_FOUND", requestId });
 		},
 	);
 
@@ -92,7 +92,7 @@ describe("apiHono not found", () => {
 
 			expect(res.headers.get("x-request-id")).toBe("trace-404");
 			expect(await res.json()).toStrictEqual({
-				error: "Not found",
+				error: "Not Found",
 				code: "NOT_FOUND",
 				requestId: "trace-404",
 			});

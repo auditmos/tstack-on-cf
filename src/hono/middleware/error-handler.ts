@@ -88,12 +88,28 @@ function nonEmptyString(value: unknown): string | undefined {
 	return typeof value === "string" && value ? value : undefined;
 }
 
+/** An `HTTPException`'s `error` when nothing it carries says more, by status. */
+const STATUS_TEXTS: Partial<Record<number, string>> = {
+	400: "Bad Request",
+	401: "Unauthorized",
+	403: "Forbidden",
+	404: "Not Found",
+	409: "Conflict",
+	429: "Too Many Requests",
+};
+
+/** Any other 4xx is "Request failed", any 5xx "Internal server error". */
+function textForStatus(status: number): string {
+	return STATUS_TEXTS[status] ?? (status >= 500 ? "Internal server error" : "Request failed");
+}
+
 /**
  * An `HTTPException`'s body. A prepared JSON object's fields are kept as sent,
- * except three: `error` is its non-empty `error`, else the exception's message,
+ * except four: `error` is its non-empty `error`, else the exception's message,
  * else the prepared body's text when that is not JSON (`bearerAuth`'s
- * `Unauthorized`), else "Request failed"; `code` is its non-empty `code`, else
- * the status's; `requestId` is always this request's.
+ * `Unauthorized`), else the status text; `code` is its non-empty `code`, else
+ * the status's; `field` is kept only when it is a string; `requestId` is
+ * always this request's.
  */
 async function httpExceptionBody(
 	err: HTTPException,
@@ -103,12 +119,14 @@ async function httpExceptionBody(
 	// The prepared body shares the exception's stream, so it is read only once.
 	const text = await prepared.text();
 	const json = parseJson(text);
-	const fields = isJsonObject(json) ? json : {};
+	const { field, ...fields } = isJsonObject(json) ? json : {};
 	const textMessage = json === undefined ? text : "";
 	return {
 		...fields,
-		error: nonEmptyString(fields.error) ?? (err.message || textMessage || "Request failed"),
+		error:
+			nonEmptyString(fields.error) ?? (err.message || textMessage || textForStatus(err.status)),
 		code: nonEmptyString(fields.code) ?? codeForStatus(err.status),
+		...(typeof field === "string" ? { field } : {}),
 		requestId,
 	};
 }
@@ -119,7 +137,7 @@ async function httpExceptionBody(
  * log line records — so a client's report can be matched to the log.
  *
  * - `AppError` → `{ error, code, field?, requestId }` with its status
- * - `HTTPException` (Hono's own middleware throws these) → `{ error, code, requestId }`
+ * - `HTTPException` (Hono's own middleware throws these) → `{ error, code, field?, requestId }`
  *   plus a prepared JSON body's other fields, with its status; logged when its
  *   status is 500 or more. Its prepared response's headers are added to those
  *   already set: every `Set-Cookie` is kept beside the context's, `Vary` values

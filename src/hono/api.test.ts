@@ -17,9 +17,10 @@ interface PreparedCase {
 
 /**
  * An HTTPException's body (#45): `error` is the prepared JSON body's non-empty
- * `error`, else `err.message`, else a non-JSON body's non-empty text, else
- * "Request failed". `code` is the prepared JSON body's non-empty `code`, else
- * the status's code. A prepared JSON object's other fields are kept.
+ * `error`, else `err.message`, else a non-JSON body's non-empty text, else the
+ * status text (`http-exception-body.test.ts`). `code` is the prepared JSON
+ * body's non-empty `code`, else the status's code. A prepared JSON object's
+ * other fields are kept.
  */
 const PREPARED_CASES: PreparedCase[] = [
 	{
@@ -81,22 +82,22 @@ const PREPARED_CASES: PreparedCase[] = [
 		body: { error: "m", code: "CONFLICT", detail: "d" },
 	},
 	{
-		name: "a JSON body with an empty error and no message answers Request failed, not the JSON text",
+		name: "a JSON body with an empty error and no message answers the status text, not the JSON text",
 		exception: () => new HTTPException(403, { res: Response.json({ error: "" }) }),
 		status: 403,
-		body: { error: "Request failed", code: "FORBIDDEN" },
+		body: { error: "Forbidden", code: "FORBIDDEN" },
 	},
 	{
-		name: "a JSON object without error and no message answers Request failed, keeping its fields",
+		name: "a JSON object without error and no message answers the status text, keeping its fields",
 		exception: () => new HTTPException(409, { res: Response.json({ detail: "d" }) }),
 		status: 409,
-		body: { error: "Request failed", code: "CONFLICT", detail: "d" },
+		body: { error: "Conflict", code: "CONFLICT", detail: "d" },
 	},
 	{
 		name: "a JSON body that is not an object adds no fields and is not used as text",
 		exception: () => new HTTPException(400, { res: Response.json([1, 2]) }),
 		status: 400,
-		body: { error: "Request failed", code: "VALIDATION" },
+		body: { error: "Bad Request", code: "VALIDATION" },
 	},
 	{
 		name: "a JSON body sent as text/plain is still read as JSON",
@@ -106,9 +107,9 @@ const PREPARED_CASES: PreparedCase[] = [
 	},
 	{
 		name: "a plain-text body answers its text when there is no message",
-		exception: () => new HTTPException(401, { res: new Response("Unauthorized") }),
+		exception: () => new HTTPException(401, { res: new Response("Token expired") }),
 		status: 401,
-		body: { error: "Unauthorized", code: "UNAUTHORIZED" },
+		body: { error: "Token expired", code: "UNAUTHORIZED" },
 	},
 	{
 		name: "the message wins over a plain-text body",
@@ -117,16 +118,16 @@ const PREPARED_CASES: PreparedCase[] = [
 		body: { error: "m", code: "UNAUTHORIZED" },
 	},
 	{
-		name: "an empty prepared body and no message answer Request failed",
+		name: "an empty prepared body and no message answer the status text",
 		exception: () => new HTTPException(404, { res: new Response(null) }),
 		status: 404,
-		body: { error: "Request failed", code: "NOT_FOUND" },
+		body: { error: "Not Found", code: "NOT_FOUND" },
 	},
 	{
-		name: "no prepared body and no message answer Request failed",
+		name: "no prepared body and no message answer the status text",
 		exception: () => new HTTPException(503),
 		status: 503,
-		body: { error: "Request failed", code: "INTERNAL" },
+		body: { error: "Internal server error", code: "INTERNAL" },
 	},
 	{
 		name: "an empty prepared code falls back to the status table",

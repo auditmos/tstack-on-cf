@@ -15,7 +15,7 @@ apiHono.onError(onErrorHandler);
 // Every 404 Hono answers itself (no route, a wrong method, a trailing slash, a
 // handler's `c.notFound()`) is the contract's error body. Never the URL: an
 // error body does not echo it.
-apiHono.notFound((c) => onErrorHandler(new AppError("Not found", "NOT_FOUND", 404), c));
+apiHono.notFound((c) => onErrorHandler(new AppError("Not Found", "NOT_FOUND", 404), c));
 
 apiHono.route("/health", healthEndpoint);
 apiHono.route("/clients", clientsEndpoint);

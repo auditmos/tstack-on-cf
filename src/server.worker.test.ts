@@ -33,7 +33,7 @@ describe("Worker entry dispatch", () => {
 		expect(res.headers.get("x-handled-by")).toBeNull();
 		expect(res.headers.get("content-type")).toBe("application/json");
 		expect(await res.json()).toStrictEqual({
-			error: "Not found",
+			error: "Not Found",
 			code: "NOT_FOUND",
 			requestId: res.headers.get("x-request-id"),
 		});

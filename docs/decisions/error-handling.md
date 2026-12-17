@@ -1,6 +1,6 @@
 # Decision: one error renderer, services return `Result<T>`, every error body carries `requestId`
 
-**Status:** accepted · **Applies to:** `src/hono/`, `src/core/errors.ts`, `src/core/unhandled-error.ts`, `src/core/middleware/server-fn-errors.ts`, `src/start.tsx`, `biome.json`, `.biome-plugins/`
+**Status:** accepted · **Applies to:** `src/hono/`, `src/core/errors.ts`, `src/core/unhandled-error.ts`, `src/core/middleware/server-fn-errors.ts`, `src/start.tsx`, `src/db/setup.ts`, `src/db/connection-string.ts`, `src/db/health/queries.ts`, `biome.json`, `.biome-plugins/`
 
 ## Decision
 
@@ -16,9 +16,17 @@ this repository:
   [#44](https://github.com/auditmos/tstack-on-cf/issues/44) (points 1 and 2):
   - an `AppError` becomes `{ error, code, field?, requestId }` with its status;
   - Hono's `HTTPException` becomes `{ error, code, requestId }` with its status
-    and its prepared response's headers (except `content-type` and
-    `content-length`). A prepared JSON object body's other fields are kept as
-    sent (e.g. `retryAfter`). `error` is the prepared JSON body's `error` if it
+    and its prepared response's headers, added to those already set (#54):
+    every `Set-Cookie` is kept beside the cookies set on the context; `Vary`
+    values are merged into the `Vary` already set, each once whatever its case;
+    `X-Request-Id` is ignored, so this request's id stays; the headers of the
+    old body (`Content-Type`, `Content-Length`, `Content-Encoding`,
+    `Content-Language`, `Content-Location`, `Content-Disposition`,
+    `Content-Range`, `Transfer-Encoding`, `ETag`, `Last-Modified`) are ignored,
+    since the answer is a new JSON body; any other header (`WWW-Authenticate`,
+    `Retry-After`) replaces one of the same name. The ignored list is closed.
+    Header names match whatever their case. A prepared JSON object body's
+    other fields are kept as sent (e.g. `retryAfter`). `error` is the prepared JSON body's `error` if it
     is a non-empty string, else the exception's message, else the prepared
     body's text when it is not JSON (`bearerAuth`'s `Unauthorized`), else
     `"Request failed"`. `code` is the prepared JSON body's `code` if it is a
@@ -58,10 +66,32 @@ this repository:
     `Error` is `{ name: "NonError", message }`, its text found the same way.
   - The values of the Worker's secrets that are 8 or more characters long
     become `[redacted]` in `error.name`, `error.message` and `error.stack`,
-    longest first, before `JSON.stringify`. The names are `SECRET_NAMES`, which
-    `src/secrets-contract.test.ts` keeps equal to `secrets.required` in every
-    block of `wrangler.jsonc`. Nothing else is redacted: the URL, headers and
-    body are never in the record.
+    longest first, before `JSON.stringify`, each as stored and in its
+    `encodeURIComponent` form, the form a connection string carries it in
+    (#51). The bound is on the stored value: a shorter secret is redacted in
+    neither form, though its encoded form may be longer. The names are
+    `SECRET_NAMES`, which `src/secrets-contract.test.ts` keeps equal to
+    `secrets.required` in every block of `wrangler.jsonc`. Nothing else is
+    redacted: the URL, headers and body are never in the record.
+    `redactedErrorMessage` gives the readiness log line
+    (`db health check failed`, `src/db/health/queries.ts`) the record's
+    `error.message`, found and redacted the same way, so the check never
+    throws on an error whose `message` is not a string.
+- Invalid database settings fail at the first database use, not before (#51).
+  `initDatabase` only records the settings, so `src/server.ts` has no error
+  handling of its own; `getDb` opens the connection with `connectDatabase`
+  (`src/db/connection-string.ts`), which builds the string with
+  `connectionString`, and so does `scripts/seed.ts`. When a setting has no value (empty, or a
+  secret never set, which is `undefined` whatever `Env` says), a credential
+  cannot be encoded (a lone surrogate), the string is not a valid URL or
+  `neon()` rejects it, `connectDatabase` throws an `InvariantError` with one fixed
+  message that names `DATABASE_HOST`, `DATABASE_USERNAME` and
+  `DATABASE_PASSWORD` and holds no value. The library's error is dropped, not
+  kept as `cause`: `neon()`'s message is the whole connection string. A request
+  that needs no database (`/api/health/live`) is unaffected; one that does
+  fails through the existing boundaries: `onErrorHandler` and `serverFnErrors`
+  log one `unhandled_error` and answer the generic 500, and `checkDatabase`
+  answers `disconnected`.
 - Server functions have one error boundary of their own (#44, point 8; #47):
   `serverFnErrors` in `src/core/middleware/server-fn-errors.ts`, registered in
   `src/start.tsx` as `functionMiddleware`, so it runs first and wraps every
@@ -80,6 +110,35 @@ this repository:
     chain rethrows only a truthy error, so these come back as the result's
     `error` instead, and the boundary reads them there. A thrown `undefined`
     cannot be told from a function that returns nothing, so it stays a success.
+  - A failure the result delivers after the handler returned is handled like
+    a throw (#52). The boundary walks the handler's value (arrays, plain
+    objects, prototype `Object.prototype` or `null`, `Map` values and `Set`
+    members, to any depth and through cycles, and what a wrapped value
+    resolves or yields) and wraps each thenable, async iterable and
+    `ReadableStream`. A rejection (`undefined` included), an iterator's throw
+    or a stream's error then goes through the handling above, under the
+    `requestId`, `method` and `route` read while the boundary ran: the
+    request may be over by the time the source fails. A delivered value whose
+    walk throws (a getter) is a failure too. A source reached twice gets one
+    wrapper and logs once; a rejected promise nothing awaits still logs. An
+    async iterable's own properties are walked too. Containers on the way are
+    copied, never changed, with the well-known symbols seroval sends
+    (`Symbol.iterator`, `Symbol.asyncIterator`, `Symbol.toStringTag`,
+    `Symbol.isConcatSpreadable`); a result with nothing to wrap is returned
+    as the same object. Values, items and chunks arrive as before, in order:
+    an item that is a promise stays a promise, and items after it still
+    come. Cancelling a wrapped stream cancels its source. A wrapped iterator
+    passes `next`, `return` and `throw` to its source at once, in any state,
+    so ending it early, also by seroval's dispose when Start cancels the
+    response, reaches the source's `return`. The wrapper of an async
+    generator is one too, so a server function or loader on the server can
+    still step it. The walk is `guardDeferred` in
+    `src/core/middleware/guard-deferred.ts`.
+  - The walk leaves alone a value inside anything else: a class instance, a
+    `Map` key, a `RawStream`, the body of a returned `Response`. Out of its
+    reach too: an `Error` returned as a value (the handler chose to return
+    it), a promise a route loader makes itself, outside a server function,
+    and the arguments a client sends.
   - `requestId` is the request's `cf-ray`, else a UUID, like the API's
     generator; a browser calling a server function sends no `X-Request-Id`, so
     none is read. It is drawn once per request, in a `WeakMap` keyed by Start's
@@ -176,6 +235,13 @@ reported anything. `src/error-classes.test.ts` was the only real enforcement of
   call to wrap its payload in `JSON.stringify`.
 - **Redact short secret values too.** Rejected. A 4-character username such as
   `neon` would turn every mention of the provider into `[redacted]`.
+- **Pass `neon()`'s error on for invalid settings, as the error or its
+  `cause`** (#51). Rejected. Its message is the whole connection string, and a
+  password under 8 characters would reach the log in clear.
+- **Fail invalid database settings in `src/server.ts`, on every request**
+  (#51). Rejected. `/api/health/live` and every page that needs no database
+  would fail with them, and the entry would need a second place that writes
+  error bodies.
 - **A `try`/`catch` in each server function**, as `listClients` had. Rejected.
   The one a new server function forgets sends a raw database message to the
   browser.
@@ -186,6 +252,13 @@ reported anything. `src/error-classes.test.ts` was the only real enforcement of
   function's boundary does not replace the inner one's. Rejected. An `AppError`
   kept in a module constant would carry the first request's id forever. One id
   per request, read by every boundary, needs no such exception.
+- **Forbid promises, async iterables and streams in a server function's
+  result**, by a lint rule (#52). Rejected by the owner: deferred data and
+  streaming stay usable, guarded.
+- **Wrap a deferred source in place**, in the containers the handler returned
+  (#52). Rejected. An object a handler returns from a cache would be changed
+  for every later request, its sources wrapped again under the first
+  request's id; a frozen one would throw.
 - **Start's `.validator(Schema)`.** Rejected. A failed Zod schema throws a plain
   `Error` whose message is the JSON of every issue, which the boundary has to
   treat as unexpected: a logged 500 for a user's typo.
@@ -217,11 +290,17 @@ a branch on every call.
 - **A server function's unexpected failure reads "Internal server error"**,
   where `listClients` used to say "Failed to fetch clients". The `requestId` on
   the error is what ties it to the log.
+- **A deferred source inside anything the walk does not follow reaches the
+  browser raw** when it fails: a promise held by a class instance, a `Map` key,
+  a `RawStream`. The walk follows what Start serializes as data; a server
+  function that needs a deferred value puts it in a plain container.
 - **The adapter depends on Start's plugin order**, which is Start's internal
   choice. The round-trip test fails if an upgrade (#43) changes it.
-- **A secret shorter than 8 characters reaches the log in clear**, and so does
-  any secret not declared in `secrets.required`. Redaction is a net for a
-  driver echoing its credentials, not a guarantee.
+- **A secret shorter than 8 characters reaches the log in clear** when a driver
+  echoes it, and so does any secret not declared in `secrets.required`.
+  Redaction is a net for a driver echoing its credentials, not a guarantee.
+  Invalid database settings never put one in a message: their error is fixed
+  text (#51).
 - **Lint scope has gaps.**
   - `no-raw-throw` does not cover the root `drizzle-*.config.ts` files or
     `scripts/`.

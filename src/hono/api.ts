@@ -1,4 +1,5 @@
 import { requestId } from "hono/request-id";
+import { AppError } from "@/core/errors";
 import clientsEndpoint from "@/hono/api/clients";
 import healthEndpoint from "@/hono/api/health";
 import { createHono } from "./factory";
@@ -11,6 +12,10 @@ export const apiHono = createHono(
 ).basePath("/api");
 
 apiHono.onError(onErrorHandler);
+// Every 404 Hono answers itself (no route, a wrong method, a trailing slash, a
+// handler's `c.notFound()`) is the contract's error body. Never the URL: an
+// error body does not echo it.
+apiHono.notFound((c) => onErrorHandler(new AppError("Not found", "NOT_FOUND", 404), c));
 
 apiHono.route("/health", healthEndpoint);
 apiHono.route("/clients", clientsEndpoint);

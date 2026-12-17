@@ -1,12 +1,60 @@
-import type { ErrorHandler } from "hono";
+import type { Context, ErrorHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { AppError, type ErrorCode } from "@/core/errors";
 import { logUnhandledError } from "@/core/unhandled-error";
 
-/** Headers of a prepared response that describe its old body, not the JSON one sent instead. */
-const BODY_HEADERS = new Set(["content-type", "content-length"]);
+/**
+ * Prepared headers the answer never takes (#54): the request id, which stays
+ * this request's, and the headers that describe the old body, not the JSON one
+ * sent instead. A closed list: any other header is taken.
+ */
+const IGNORED_HEADERS = new Set([
+	"x-request-id",
+	"content-type",
+	"content-length",
+	"content-encoding",
+	"content-language",
+	"content-location",
+	"content-disposition",
+	"content-range",
+	"transfer-encoding",
+	"etag",
+	"last-modified",
+]);
+
+/** The values of `Vary` lists, each once whatever its case, in the order they first appear. */
+function varyValues(...lists: (string | null)[]): string[] {
+	const values = new Map<string, string>();
+	for (const list of lists) {
+		for (const item of list?.split(",") ?? []) {
+			const value = item.trim();
+			if (value && !values.has(value.toLowerCase())) values.set(value.toLowerCase(), value);
+		}
+	}
+	return [...values.values()];
+}
+
+/**
+ * Adds a prepared response's headers to the ones already set: every
+ * `Set-Cookie` beside the context's, `Vary` values merged into its `Vary`,
+ * `IGNORED_HEADERS` left out, and any other header replacing one of the same
+ * name. `Headers` gives every name in lower case, so case never matters.
+ */
+function addPreparedHeaders(c: Context, prepared: Headers): void {
+	// Iterating yields each cookie on its own, and `c.header` would keep only the last.
+	for (const cookie of prepared.getSetCookie()) c.header("Set-Cookie", cookie, { append: true });
+	for (const [name, value] of prepared) {
+		if (name === "set-cookie" || IGNORED_HEADERS.has(name)) continue;
+		if (name !== "vary") {
+			c.header(name, value);
+			continue;
+		}
+		const vary = varyValues(c.res.headers.get("vary"), value);
+		if (vary.length) c.header("Vary", vary.join(", "));
+	}
+}
 
 /** The contract's codes (#44, point 2) for statuses that have their own row. */
 const STATUS_CODES: Partial<Record<number, ErrorCode>> = {
@@ -72,9 +120,14 @@ async function httpExceptionBody(
  *
  * - `AppError` → `{ error, code, field?, requestId }` with its status
  * - `HTTPException` (Hono's own middleware throws these) → `{ error, code, requestId }`
- *   plus a prepared JSON body's other fields, with its status, keeping its
- *   prepared response's headers, e.g. a 401's `WWW-Authenticate`; logged when
- *   its status is 500 or more
+ *   plus a prepared JSON body's other fields, with its status; logged when its
+ *   status is 500 or more. Its prepared response's headers are added to those
+ *   already set: every `Set-Cookie` is kept beside the context's, `Vary` values
+ *   are merged, `X-Request-Id` and the old body's headers (`Content-Type`,
+ *   `Content-Length`, `Content-Encoding`, `Content-Language`, `Content-Location`,
+ *   `Content-Disposition`, `Content-Range`, `Transfer-Encoding`, `ETag`,
+ *   `Last-Modified`) are ignored, and any other header (a 401's
+ *   `WWW-Authenticate`, a 429's `Retry-After`) replaces one of the same name
  * - anything else → logged, then a generic 500 `{ error, code: "INTERNAL", requestId }`
  *   whose message never leaves the Worker
  *
@@ -99,9 +152,7 @@ export const onErrorHandler: ErrorHandler<{ Bindings: Env }> = async (err, c) =>
 	if (err instanceof HTTPException) {
 		if (err.status >= 500) logUnexpected();
 		const prepared = err.getResponse();
-		prepared.headers.forEach((value, name) => {
-			if (!BODY_HEADERS.has(name)) c.header(name, value);
-		});
+		addPreparedHeaders(c, prepared.headers);
 		return c.json(await httpExceptionBody(err, prepared, requestId), err.status);
 	}
 

@@ -105,7 +105,9 @@ function isErrorCode(value: unknown): value is ErrorCode {
  * gateway answering before the Worker may send HTML or nothing at all, and then
  * `fallback` becomes the message while the real status is kept. The request id
  * comes from the body, else from the `X-Request-Id` header, which every
- * response the Worker's API sends carries, even a plain-text 404.
+ * response the Worker's API sends carries: every error body the API writes,
+ * a 404 for an unknown route included, holds it, but a body that is not JSON
+ * (one a proxy replaced, keeping the headers) still leaves the header.
  */
 export async function toApiError(res: Response, fallback: string): Promise<ApiError> {
 	const body: unknown = await res.json().catch(() => null);

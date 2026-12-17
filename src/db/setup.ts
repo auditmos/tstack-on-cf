@@ -1,25 +1,31 @@
-import { neon } from "@neondatabase/serverless";
-import { drizzle } from "drizzle-orm/neon-http";
 import { InvariantError } from "@/core/errors";
+import { connectDatabase, type DatabaseSettings } from "./connection-string";
 
-// Cached per Worker isolate (not per request). initDatabase() is idempotent —
+type Database = ReturnType<typeof connectDatabase>;
+
+// Cached per Worker isolate (not per request), built on the first getDb() —
 // see workers-best-practices rule "Do not store request-scoped state in global scope".
-let db: ReturnType<typeof drizzle>;
+let db: Database | undefined;
+let settings: DatabaseSettings | undefined;
 
-interface DbConfig {
-	host: string;
-	username: string;
-	password: string;
+/**
+ * Records the settings the first `getDb()` connects with. Never throws: a
+ * request that needs no database must not fail on settings it never uses.
+ * Idempotent once a connection exists.
+ */
+export function initDatabase(config: DatabaseSettings): void {
+	if (!db) settings = config;
 }
 
-export function initDatabase(config: DbConfig) {
+/**
+ * The isolate's connection, built on first use with `connectDatabase`. Throws
+ * an `InvariantError` naming `initDatabase` when it was never called, and one
+ * with `INVALID_DATABASE_SETTINGS` (no value, no cause) when the settings make
+ * no connection.
+ */
+export function getDb(): Database {
 	if (db) return db;
-	const connectionString = `postgres://${config.username}:${config.password}@${config.host}`;
-	db = drizzle(neon(connectionString));
-	return db;
-}
-
-export function getDb() {
-	if (!db) throw new InvariantError("Database not initialized. Call initDatabase() first.");
+	if (!settings) throw new InvariantError("Database not initialized. Call initDatabase() first.");
+	db = connectDatabase(settings);
 	return db;
 }

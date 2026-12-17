@@ -25,8 +25,8 @@ Compose with `.extend()`, `.pick()` / `.omit()`, `.partial()`.
 ## Validation
 
 - At the API boundary, `parseRequest` / `parseJsonBody` (`src/hono/validation.ts`) throw a `VALIDATION` `AppError` — see `api/hono.md`
-- Where a caller must branch on failure without try/catch, `safeParse()` and return `Result<T>` from `@/core/errors`
-- Never put Zod's `error.message` in a response: it is a JSON dump of every issue
+- Where a caller must branch on failure without try/catch, `safeParse()` and return `Result<T>` from `@/core/errors`, its `AppError` built as `parseRequest` builds it: `VALIDATION`, 400, the first issue's message, `field` its path joined by `.` (`undefined` for an empty path, never `""`)
+- Never put Zod's `error.message`, `z.prettifyError()`, `z.flattenError()` or `z.treeifyError()` in a response: the body is `{ error, code, field?, requestId }`
 
 ## When Zod vs Interface
 

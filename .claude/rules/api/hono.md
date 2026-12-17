@@ -13,16 +13,16 @@ paths:
 
 ## Middleware
 
-Global, in `api.ts`: `requestId()` (a caller's well-formed `X-Request-Id`, else `cf-ray`, else a UUID — echoed as `X-Request-Id`) → `apiHono.onError(onErrorHandler)` → `apiHono.notFound(...)`, which hands `onErrorHandler` a 404 `NOT_FOUND` `AppError` (see Errors).
+Global, in `api.ts`: `requestId()` (a caller's well-formed `X-Request-Id`, else `cf-ray`, else a UUID — echoed as `X-Request-Id`) → `apiHono.onError(onErrorHandler)` → `apiHono.notFound(...)`, which hands `onErrorHandler` a 404 `NOT_FOUND` `AppError` (see Errors). Read the id with `c.get("requestId")`; never draw another or write a request-id middleware of your own.
 
 Middleware passed to `createHono()` runs on `*` before the endpoint's handlers. That is the one place to attach auth: an endpoint is only as protected as the factory call that built it. The template ships no auth — see the README's "Security posture" section before deploying.
 
-Write your own middleware in `src/hono/middleware/`. It short-circuits by **throwing** — an `AppError`, or Hono's `HTTPException` (which Hono's own middleware, e.g. `bearerAuth`, already throws) — never by returning `c.json(...)`: that skips `onErrorHandler`, so the body loses `requestId`. The `no-middleware-json-response` Biome plugin fails lint on any `c.json` there except in `error-handler.ts`.
+Write your own middleware in `src/hono/middleware/`. It short-circuits by **throwing** — an `AppError`, or Hono's `HTTPException` (which Hono's own middleware, e.g. `bearerAuth`, already throws) — never by returning `c.json(...)` or any other response (`c.text`, `c.body`, `Response.json`): that skips `onErrorHandler`, so the body loses `requestId`. The `no-middleware-json-response` Biome plugin fails lint on any `c.json` there except in `error-handler.ts`; it sees no other form.
 
 ## Handlers and Services
 
 - Handlers are thin: validate, call one service, `unwrap` its `Result<T>`, shape the success response
-- Services in `src/hono/services/{name}.ts` hold the business rules and the `@/db/{domain}` calls, and return `Result<T>` — a failure the caller should expect (not found, conflict) is `{ ok: false, error: AppError }`; anything unexpected still throws
+- Services in `src/hono/services/{name}-service.ts` hold the business rules and the `@/db/{domain}` calls, and return `Result<T>` — a failure the caller should expect (not found, conflict) is `{ ok: false, error: AppError }`, never a thrown `AppError`; anything unexpected still throws, as it came
 - `unwrap` from `@/core/errors` returns the data or throws the `AppError`, so `onErrorHandler` stays the one error renderer
 
 ```ts
@@ -34,7 +34,7 @@ clientsEndpoint.get('/:id', async (c) => {
 
 ## Request Validation
 
-Validate with `parseRequest` and `parseJsonBody` from `src/hono/validation.ts`, against named schemas from `@/db/{domain}` — never inline `z.object()`. Both throw a `VALIDATION` `AppError` carrying the first failing issue's message and its field, so the client can show it under that field.
+Validate with `parseRequest` and `parseJsonBody` from `src/hono/validation.ts`, against named schemas from `@/db/{domain}` — never inline `z.object()`. Both throw a `VALIDATION` `AppError` carrying the first failing issue's message and its field (the path joined by `.`; none for an empty path), so the client can show it under that field. Never Zod's `error.message` or `z.prettifyError()`.
 
 ```ts
 import { ClientCreateRequestSchema, IdParamSchema } from '@/db/client'
@@ -52,7 +52,7 @@ Read a JSON body only through `parseJsonBody`: `c.req.json()` throws a bare `Syn
 
 | Source | How | Body |
 |---|---|---|
-| Service | return `{ ok: false, error: AppError }`; the handler's `unwrap` throws it | `{ error, code, field?, requestId }` with the `AppError` status; `field` whenever it is a string, `""` included |
+| Service | return `{ ok: false, error: AppError }`; the handler's `unwrap` throws it | `{ error, code, field?, requestId }` with the `AppError` status; `field` whenever it is a string, `""` included; never logged, whatever its status |
 | Validation | `parseRequest` / `parseJsonBody` throw a `VALIDATION` `AppError` | same, 400 |
 | Middleware short-circuit (auth, rate limit) | throw `AppError`, or `HTTPException` from `hono/http-exception` | `HTTPException` → `{ error, code, field?, requestId }` plus a prepared JSON body's other fields (e.g. `retryAfter`), with its status and its prepared response's headers (e.g. `WWW-Authenticate`), cookies and `Vary` merged, `X-Request-Id` and the old body's headers ignored (`error-handling.md`); logged like the row below when its status is ≥ 500 |
 | No route matches: an unknown path, the bare `/api`, too many segments, a wrong method on a known path, a trailing slash, a preflight; or a handler returns `c.notFound()` | `apiHono.notFound` hands `onErrorHandler` an `AppError("Not Found", "NOT_FOUND", 404)` | `{ error: "Not Found", code: "NOT_FOUND", requestId }`, 404, never the URL, not logged; a `HEAD` gets the same status and headers with no body. A wrong method is a 404, not a 405 (the contract has no code for it), and a trailing slash is not matched to its route |

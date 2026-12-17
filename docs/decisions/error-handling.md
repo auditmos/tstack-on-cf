@@ -247,7 +247,10 @@ this repository:
 - `ErrorCode` (`src/core/errors.ts`) holds the contract's eight core codes:
   `VALIDATION`, `BAD_REQUEST`, `UNAUTHORIZED`, `FORBIDDEN`, `NOT_FOUND`,
   `CONFLICT`, `RATE_LIMITED`, `INTERNAL`. `toApiError` keeps those and drops
-  any other code.
+  any other code. A domain code may join them when a client must branch on
+  it; a core code is never renamed. `AppError`, `InvariantError` and
+  `ApiError`, all in `src/core/errors.ts`, are the only classes in app source
+  that extend `Error`.
 - Services in `src/hono/services/` hold the business rules and return
   `Result<T>` for failures their caller should expect (not found, conflict).
   Handlers `unwrap` the result, which returns the data or throws the `AppError`.
@@ -413,9 +416,14 @@ a branch on every call.
   follows, whatever wrote it.
 - **Lint scope has gaps.**
   - `no-raw-throw` does not cover the root `drizzle-*.config.ts` files or
-    `scripts/`.
+    `scripts/`, and it matches `throw new Error(…)` only: `throw Error(…)`
+    and a built-in subclass (`throw new TypeError(…)`) pass.
   - `no-middleware-json-response` only sees `src/hono/middleware/`, so
-    middleware written inline in an endpoint file is not checked.
+    middleware written inline in an endpoint file is not checked, and it
+    matches `c.json` only: a middleware returning `c.text`, `c.body`,
+    `Response.json()` or `new Response(…)` passes.
+  - Nothing but review keeps another class from extending `Error`, or a
+    service from throwing an `AppError` it should return.
   - `@ts-expect-error` and `TODO` comments are not enforced: Biome's
     `noTsIgnore` covers only `@ts-ignore`, and Grit cannot match comments. The
     deleted `no-ts-ignore`, `no-as-any` and `no-todo-comments` plugins never

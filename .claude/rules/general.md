@@ -1,6 +1,6 @@
 # Universal TypeScript Rules
 
-Biome and `tsc` already enforce: no explicit `any` (`noExplicitAny`), no `@ts-ignore` (`noTsIgnore`), guarded index access (`noUncheckedIndexedAccess`), no `throw new Error(...)` in `src` (`no-raw-throw` plugin), no `.then()` chains (`no-then-chains` plugin), no `c.json` in `src/hono/middleware/` (`no-middleware-json-response` plugin). Fix the cause; never silence them.
+Biome and `tsc` already enforce: no explicit `any` (`noExplicitAny`), no `@ts-ignore` (`noTsIgnore`), guarded index access (`noUncheckedIndexedAccess`), no `throw new Error(...)` in `src` (`no-raw-throw` plugin), no `.then()` chains (`no-then-chains` plugin), no `c.json` in `src/hono/middleware/` except `error-handler.ts` (`no-middleware-json-response` plugin). Fix the cause; never silence them.
 
 ## Type Safety
 
@@ -15,7 +15,7 @@ Biome and `tsc` already enforce: no explicit `any` (`noExplicitAny`), no `@ts-ig
 
 ## Error Handling
 
-Throw a named class from `src/core/errors.ts`, never a bare `Error` — which class when is in `error-handling.md`.
+Throw a named class from `src/core/errors.ts`, never a bare `Error` — which class when is in `error-handling.md`. The plugin sees only `throw new Error(…)`; `throw Error(…)` and a built-in such as `TypeError` break the same rule. No class outside `src/core/errors.ts` extends `Error`.
 
 ## Naming
 

@@ -11,7 +11,7 @@
 ### General
 - [General TypeScript](.claude/rules/general.md): Type safety, indexed access, naming, bug fix workflow
 - [Cloudflare Deployment](.claude/rules/cloudflare-deployment.md): Custom domains, HTTPS and SSL/TLS, CLOUDFLARE_ENV builds, redirect-loop debugging
-- [Error Handling](.claude/rules/error-handling.md): Error layers, error classes, Result pattern and `unwrap`, Drizzle error unwrapping
+- [Error Handling](.claude/rules/error-handling.md): Error layers, error classes, what is logged and how it is redacted, request ids, Result pattern and `unwrap`, Drizzle error unwrapping
 - [Atomic Symbol Edits](.claude/rules/atomic-imports.md): Define a symbol in the same Edit as its first use (PostToolUse `_` renames)
 - [Deep Modules](.claude/rules/deep-modules.md): Narrow interface, hidden implementation; module boundaries
 

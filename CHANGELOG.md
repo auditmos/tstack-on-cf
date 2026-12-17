@@ -1,3 +1,30 @@
+# [2.4.0](https://github.com/auditmos/tstack-on-cf/compare/v2.3.0...v2.4.0) (2026-12-17)
+
+
+### Bug Fixes
+
+* **api:** an HTTPException's prepared headers keep cookies, Vary and the request id ([#54](https://github.com/auditmos/tstack-on-cf/issues/54)) ([3b28219](https://github.com/auditmos/tstack-on-cf/commit/3b282199a4a8eb8cb690f1d001ca83b4f2551acd))
+* **db:** an unset database setting counts as one without a value ([#51](https://github.com/auditmos/tstack-on-cf/issues/51)) ([3e9ebe9](https://github.com/auditmos/tstack-on-cf/commit/3e9ebe902e0bacdb323658f95afbe5f551099053))
+* **db:** the readiness check logs any rejection without throwing ([#51](https://github.com/auditmos/tstack-on-cf/issues/51)) ([6a9b078](https://github.com/auditmos/tstack-on-cf/commit/6a9b0782f2fd5876f021120310ea02771643e7de))
+* **db:** the seed script opens its connection like getDb, so neon()'s message never prints ([#51](https://github.com/auditmos/tstack-on-cf/issues/51)) ([c45befa](https://github.com/auditmos/tstack-on-cf/commit/c45befa2e155a83a146b0d81f0d077dc26e09597))
+* **server-fn:** a copied object and an iterable's wrapper keep the well-known symbols seroval sends ([#52](https://github.com/auditmos/tstack-on-cf/issues/52)) ([3968a48](https://github.com/auditmos/tstack-on-cf/commit/3968a480c58dfa17ea0ee96bb1a908efbb1a89ee))
+* **server-fn:** a delivered value whose walk throws is handled like a failure, never sent raw ([#52](https://github.com/auditmos/tstack-on-cf/issues/52)) ([3a9b4db](https://github.com/auditmos/tstack-on-cf/commit/3a9b4dbbc49f41868d1ec40398523fe0c48281b6))
+* **server-fn:** a wrapped async iterable passes each step on as its source gives it ([#52](https://github.com/auditmos/tstack-on-cf/issues/52)) ([25c3f59](https://github.com/auditmos/tstack-on-cf/commit/25c3f59f391382bd6b6541d2a681e3e52a280489))
+* **server-fn:** an async iterable's own properties are walked too, so a promise among them is guarded ([#52](https://github.com/auditmos/tstack-on-cf/issues/52)) ([de0cc90](https://github.com/auditmos/tstack-on-cf/commit/de0cc905ecc56d7612cf76af9a6eeb304bd9f555))
+* **server-fn:** the walk records an object's holders in linear time, however often it is referenced ([#52](https://github.com/auditmos/tstack-on-cf/issues/52)) ([3f241b5](https://github.com/auditmos/tstack-on-cf/commit/3f241b595043c359dacc2c6fc4f419b50dd759d0))
+
+
+### Features
+
+* **api:** every 404 apiHono answers is the contract's error body ([#53](https://github.com/auditmos/tstack-on-cf/issues/53)) ([bd9cdbf](https://github.com/auditmos/tstack-on-cf/commit/bd9cdbf40c795c521656bf5d4d57d95125186d8c))
+* **core:** logUnhandledError redacts each secret's percent-encoded form too ([#51](https://github.com/auditmos/tstack-on-cf/issues/51)) ([63dadfe](https://github.com/auditmos/tstack-on-cf/commit/63dadfe0b6fa9c50d4fcf4fcb26670cca8f2175e))
+* **db:** invalid database settings fail at first getDb, not in initDatabase ([#51](https://github.com/auditmos/tstack-on-cf/issues/51)) ([e9a90a2](https://github.com/auditmos/tstack-on-cf/commit/e9a90a2d503ae5bd4991612c6482fbca1f5266a5))
+* **db:** one connectionString builder encodes the username and password ([#51](https://github.com/auditmos/tstack-on-cf/issues/51)) ([32af0f4](https://github.com/auditmos/tstack-on-cf/commit/32af0f4c4f5dfe6b64ab73906ff51945a79e3ba0))
+* **db:** the readiness log redacts the env's secrets raw and encoded ([#51](https://github.com/auditmos/tstack-on-cf/issues/51)) ([7ff5894](https://github.com/auditmos/tstack-on-cf/commit/7ff5894df375860d23ba0faf4f2aacb6b9f12afb))
+* **server-fn:** a promise in a server function's result that rejects is handled like a throw ([#52](https://github.com/auditmos/tstack-on-cf/issues/52)) ([c0aabe6](https://github.com/auditmos/tstack-on-cf/commit/c0aabe61f2c3aba4aa813af80ac4010e0934bd47))
+* **server-fn:** a ReadableStream in a server function's result that errors is handled like a throw ([#52](https://github.com/auditmos/tstack-on-cf/issues/52)) ([9da4914](https://github.com/auditmos/tstack-on-cf/commit/9da4914bec87a0b7819315f646fbc370436799d8))
+* **server-fn:** an async iterable in a server function's result that throws is handled like a throw ([#52](https://github.com/auditmos/tstack-on-cf/issues/52)) ([49b9479](https://github.com/auditmos/tstack-on-cf/commit/49b947981f6928bcab16eb5324ce072535241e2f))
+
 # [2.3.0](https://github.com/auditmos/tstack-on-cf/compare/v2.2.0...v2.3.0) (2026-12-16)
 
 

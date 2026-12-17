@@ -1,0 +1,132 @@
+import { type MockInstance, vi } from "vitest";
+import { AppError } from "@/core/errors";
+import {
+	type Bag,
+	CF_RAY,
+	callServerFn,
+	DATABASE_PASSWORD,
+	LEAK,
+	overTheWire,
+	rejectSoon,
+	viaPromise,
+} from "./server-fn-call.fixture";
+
+// The wrapper of an async iterable gives what its source gives without the
+// boundary, failures replaced by the boundary's answer (#57). seroval decides
+// the right answer where the issue's table says so: it calls `Symbol.iterator`
+// on the source itself, and sends whatever passes `Array.isArray` as an array.
+// Each row's right answer is what `overTheWire({ result: value })`, the value
+// sent without the boundary, reads back, or the issue's "Must be" column.
+
+/** The request Start is serving; `getRequest()` returns it, as Start's request context would. */
+const serving = vi.hoisted(() => ({ request: new Request("https://app.test/") }));
+
+// Server-only modules the middleware reads; neither resolves in Node.
+vi.mock("cloudflare:workers", () => ({ env: { DATABASE_PASSWORD: "s3cr3t-pass-123" } }));
+vi.mock("@tanstack/react-start/server", () => ({ getRequest: () => serving.request }));
+
+let errorSpy: MockInstance<typeof console.error>;
+
+beforeEach(() => {
+	serving.request = new Request("https://app.test/_serverFn/fn-id", {
+		headers: { "cf-ray": CF_RAY },
+	});
+	errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+});
+
+afterEach(() => {
+	errorSpy.mockRestore();
+});
+
+const INTERNAL = {
+	message: "Internal server error",
+	code: "INTERNAL",
+	status: 500,
+	requestId: CF_RAY,
+};
+
+/** The first item an async iterable yields. */
+async function firstItem(iterable: unknown): Promise<unknown> {
+	for await (const item of iterable as AsyncIterable<unknown>) return item;
+	expect.fail("the iterable yielded nothing");
+}
+
+/** A place a result can hold a value in, and where the client reads it back. */
+type Position = [
+	label: string,
+	hold: (value: unknown) => unknown,
+	read: (client: unknown) => Promise<unknown>,
+];
+
+/** Where rows 1 and 2 can stand: read with the first record, or with a later one. */
+const POSITIONS: Position[] = [
+	["at the root", (value) => ({ rows: value }), async (client) => (client as Bag).rows],
+	[
+		"in what a promise resolves to",
+		(value) => ({ later: Promise.resolve({ rows: value }) }),
+		async (client) => ((await (client as Bag).later) as Bag).rows,
+	],
+	[
+		"as an async iterable's item",
+		(value) => ({
+			pages: (async function* () {
+				yield { rows: value };
+			})(),
+		}),
+		async (client) => ((await firstItem((client as Bag).pages)) as Bag).rows,
+	],
+];
+
+/** What the client reads at `position` when the handler returns `make()`: through the boundary, and without it. */
+async function bothWays(
+	position: Position,
+	make: () => unknown,
+): Promise<{ guarded: unknown; raw: unknown }> {
+	const [, hold, read] = position;
+	const guarded = overTheWire(await callServerFn(hold(make())));
+	const raw = overTheWire({ result: hold(make()) });
+	const values = { guarded: await read(guarded.client), raw: await read(raw.client) };
+	await guarded.wire;
+	await raw.wire;
+	return values;
+}
+
+/** An array of two rows that also has `Symbol.asyncIterator`. */
+function asyncIterableArray(): unknown[] {
+	const rows: unknown[] = [{ n: 1 }, { n: 2 }];
+	return Object.assign(rows, {
+		async *[Symbol.asyncIterator]() {
+			yield* rows.values();
+		},
+	});
+}
+
+describe("row 2: an array that also has Symbol.asyncIterator", () => {
+	it.each(POSITIONS)("%s: the client reads an array of the same elements", async (...position) => {
+		const { guarded, raw } = await bothWays(position, asyncIterableArray);
+
+		expect(Array.isArray(raw)).toBe(true);
+		expect(Array.isArray(guarded)).toBe(true);
+		expect(guarded).toEqual(raw);
+		expect(guarded).toEqual([{ n: 1 }, { n: 2 }]);
+		expect(errorSpy).not.toHaveBeenCalled();
+	});
+
+	it("its elements are walked: a rejecting one fails with the 500 INTERNAL AppError, never the message, one record", async () => {
+		const rows = Object.assign([{ n: 1 }, rejectSoon(new Error(LEAK))], {
+			async *[Symbol.asyncIterator]() {
+				yield* rows.values();
+			},
+		});
+		const { client, wire } = overTheWire(await callServerFn({ rows }));
+		const read = (client as Bag).rows as unknown[];
+		const { failure } = await viaPromise(read[1]);
+
+		expect(Array.isArray(read)).toBe(true);
+		expect(read[0]).toEqual({ n: 1 });
+		expect(failure).toBeInstanceOf(AppError);
+		expect(failure).toMatchObject(INTERNAL);
+		expect(await wire).not.toContain(DATABASE_PASSWORD);
+		expect(errorSpy).toHaveBeenCalledTimes(1);
+	});
+});

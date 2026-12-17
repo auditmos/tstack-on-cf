@@ -7,7 +7,9 @@ import { sentByClass, sentSymbols } from "./seroval-sends";
  * `onFailure` returns for it. A sync iterable is an object seroval reads
  * through `Symbol.iterator` when it sends the result, so after the boundary
  * returned; one it sends by its class (an array, `Map`, `Set`, a typed array
- * it lists, …: `sentByClass`) is not one.
+ * it lists, …: `sentByClass`) is not one. An array is never wrapped, also
+ * one with `Symbol.asyncIterator`: seroval sends it as an array, so the walk
+ * follows it as one.
  *
  * The walk follows arrays, plain objects (prototype `Object.prototype` or
  * `null`), `Map` values and `Set` members, to any depth and through cycles,
@@ -135,6 +137,8 @@ function sourceKind(value: object): SourceKind | undefined {
 	if (typeof (value as { then?: unknown }).then === "function") return "thenable";
 	// Before the async iterable: a stream is one too, where the runtime has that.
 	if (typeof ReadableStream !== "undefined" && value instanceof ReadableStream) return "stream";
+	// seroval sends an array as one, whatever iterators it has, so the walk follows it as a container.
+	if (Array.isArray(value)) return undefined;
 	if (typeof (value as { [Symbol.asyncIterator]?: unknown })[Symbol.asyncIterator] === "function") {
 		return "iterable";
 	}

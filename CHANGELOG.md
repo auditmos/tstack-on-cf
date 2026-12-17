@@ -1,3 +1,11 @@
+## [2.4.3](https://github.com/auditmos/tstack-on-cf/compare/v2.4.2...v2.4.3) (2026-12-17)
+
+
+### Bug Fixes
+
+* **api:** an HTTPException with nothing to say answers its status text, and keeps only a string field ([72b7130](https://github.com/auditmos/tstack-on-cf/commit/72b71304e0ee10ba3f7ca01a0794ed729ef1d63e))
+* **core:** redaction finds every secret form on the original text and drops a failed query's parameters ([2e27125](https://github.com/auditmos/tstack-on-cf/commit/2e27125f9ea10fb927ed8bb3f69b40b318655a17))
+
 ## [2.4.2](https://github.com/auditmos/tstack-on-cf/compare/v2.4.1...v2.4.2) (2026-12-17)
 
 

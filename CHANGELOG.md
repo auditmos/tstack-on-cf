@@ -1,3 +1,10 @@
+## [2.4.4](https://github.com/auditmos/tstack-on-cf/compare/v2.4.3...v2.4.4) (2026-12-17)
+
+
+### Bug Fixes
+
+* **api:** an AppError's empty-string field stays in the body ([bc71057](https://github.com/auditmos/tstack-on-cf/commit/bc71057c4b15ab9109b7e5b9dec0f3620f0922c6))
+
 ## [2.4.3](https://github.com/auditmos/tstack-on-cf/compare/v2.4.2...v2.4.3) (2026-12-17)
 
 

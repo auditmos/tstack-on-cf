@@ -15,8 +15,9 @@ export function DefaultCatchBoundary({ error }: ErrorComponentProps) {
 	});
 	const [showDetails, setShowDetails] = useState(false);
 
-	// biome-ignore lint/suspicious/noConsole: surface route errors for debugging
-	console.error(error);
+	// No console call: this also renders on the server, where it would write a
+	// line that is neither JSON nor redacted. A server function's failure was
+	// already logged once, as its record, by `serverFnErrors`.
 
 	// Format error details for display. Anything can be thrown, so only a real
 	// Error is trusted to carry a message and a stack.

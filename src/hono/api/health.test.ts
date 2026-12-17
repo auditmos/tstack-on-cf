@@ -46,10 +46,18 @@ describe("GET /api/health/ready", () => {
 
 			expect(res.status).toBe(503);
 			expect(errorSpy).toHaveBeenCalledTimes(1);
-			expect(JSON.parse(errorSpy.mock.calls[0]?.[0] as string)).toEqual({
-				message: "db health check failed",
-				error: "auth [redacted] failed: postgres://u:[redacted]@db",
+			const raw = errorSpy.mock.calls[0]?.[0] as string;
+			expect(JSON.parse(raw)).toEqual({
+				message: "health_check_failed",
+				check: "database",
+				error: {
+					name: "Error",
+					message: "auth [redacted] failed: postgres://u:[redacted]@db",
+					stack: expect.any(String),
+				},
 			});
+			expect(raw).not.toContain(password);
+			expect(raw).not.toContain(encodeURIComponent(password));
 		} finally {
 			errorSpy.mockRestore();
 			getDbSpy.mockRestore();

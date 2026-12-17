@@ -158,8 +158,13 @@ describe("Worker entry with database settings that make no connection", () => {
 			expect(await res.json()).toMatchObject({ database: "disconnected" });
 			expect(lines).toHaveLength(1);
 			expect(JSON.parse(lines[0] ?? "")).toEqual({
-				message: "db health check failed",
-				error: INVALID_DATABASE_SETTINGS,
+				message: "health_check_failed",
+				check: "database",
+				error: {
+					name: "InvariantError",
+					message: INVALID_DATABASE_SETTINGS,
+					stack: expect.stringContaining(INVALID_DATABASE_SETTINGS),
+				},
 			});
 			expect(leaked(lines[0] ?? "", settings.password)).toBe(false);
 			expect(leaked(lines[0] ?? "", settings.username)).toBe(false);

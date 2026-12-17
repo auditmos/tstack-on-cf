@@ -246,12 +246,28 @@ function describeError(error: unknown, secrets: string[]): ErrorRecord {
 }
 
 /**
- * The message {@link logUnhandledError} would record for `error`, redacted the
- * same way, for another log line that may carry a driver's message (the
- * readiness check). Never throws, whatever `error` or its `message` holds.
+ * The one log line of a health check that caught a failure rather than letting
+ * it propagate (#44, point 6, as amended on 2026-12-17):
+ * `{ message: "health_check_failed", check, error }`, `check` naming what
+ * failed (`database`), `error` described and redacted as
+ * {@link logUnhandledError} describes it. Never throws.
  */
-export function redactedErrorMessage(error: unknown, env: unknown): string {
-	return describeError(error, secretValues(env)).message;
+export function logHealthCheckFailure({
+	check,
+	error,
+	env,
+}: {
+	check: string;
+	error: unknown;
+	env: unknown;
+}): void {
+	const line = {
+		message: "health_check_failed",
+		check,
+		error: describeError(error, secretValues(env)),
+	};
+	// biome-ignore lint/suspicious/noConsole: this function is the health checks' log pipeline
+	console.error(JSON.stringify(line));
 }
 
 /**

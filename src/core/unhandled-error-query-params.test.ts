@@ -1,6 +1,6 @@
 import { DrizzleQueryError } from "drizzle-orm/errors";
 import { vi } from "vitest";
-import { logUnhandledError, redactedErrorMessage } from "./unhandled-error";
+import { logHealthCheckFailure, logUnhandledError } from "./unhandled-error";
 
 /**
  * The query-parameter rule: no query parameter reaches a log line. A failed
@@ -233,26 +233,47 @@ describe("logUnhandledError redacts every query parameter", () => {
 	});
 });
 
-describe("redactedErrorMessage redacts every query parameter", () => {
-	it("gives a DrizzleQueryError's SQL without its parameters", () => {
+// A health check that catches a failure logs it with the record's `error`
+// (#44, point 6, as amended on 2026-12-17), so the same rule holds there.
+describe("logHealthCheckFailure redacts every query parameter", () => {
+	/** The one `health_check_failed` line logged for `error`, parsed. */
+	function healthLine(error: unknown, env: Record<string, string> = {}): Record<string, unknown> {
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			logHealthCheckFailure({ check: "database", error, env });
+			expect(errorSpy, "exactly one line").toHaveBeenCalledTimes(1);
+			return JSON.parse(String(errorSpy.mock.calls[0]?.[0])) as Record<string, unknown>;
+		} finally {
+			errorSpy.mockRestore();
+		}
+	}
+
+	it("logs a DrizzleQueryError's SQL without its parameters, in the line's shape", () => {
 		const error = new DrizzleQueryError("select 1 where a = $1", ["ada@example.com"]);
 
-		expect(redactedErrorMessage(error, {})).toBe(
-			"Failed query: select 1 where a = $1\nparams: [redacted]",
-		);
+		expect(healthLine(error)).toEqual({
+			message: "health_check_failed",
+			check: "database",
+			error: {
+				name: "DrizzleQueryError",
+				message: "Failed query: select 1 where a = $1\nparams: [redacted]",
+				stack: expect.not.stringContaining("ada@example.com"),
+			},
+		});
 	});
 
 	it("joins a secret in the parameters into their one [redacted]", () => {
 		const error = new Error("Failed query: abcdefgh\nparams: x,abcdefgh");
 
-		expect(redactedErrorMessage(error, { DATABASE_PASSWORD: "abcdefgh" })).toBe(
-			"Failed query: [redacted]\nparams: [redacted]",
-		);
+		expect(healthLine(error, { DATABASE_PASSWORD: "abcdefgh" }).error).toMatchObject({
+			message: "Failed query: [redacted]\nparams: [redacted]",
+		});
 	});
 
 	it("redacts the parameters of a thrown string", () => {
-		expect(redactedErrorMessage("Failed query: x\nparams: y", {})).toBe(
-			"Failed query: x\nparams: [redacted]",
-		);
+		expect(healthLine("Failed query: x\nparams: y").error).toEqual({
+			name: "NonError",
+			message: "Failed query: x\nparams: [redacted]",
+		});
 	});
 });

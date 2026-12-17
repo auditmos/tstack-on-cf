@@ -1,3 +1,10 @@
+## [2.4.2](https://github.com/auditmos/tstack-on-cf/compare/v2.4.1...v2.4.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **lint:** [@ts-ignore](https://github.com/ts-ignore) fails lint, as general.md says ([#48](https://github.com/auditmos/tstack-on-cf/issues/48)) ([73f69bb](https://github.com/auditmos/tstack-on-cf/commit/73f69bbc5cb4693244fa71416a4f4e9008ec2a92))
+
 ## [2.4.1](https://github.com/auditmos/tstack-on-cf/compare/v2.4.0...v2.4.1) (2026-12-17)
 
 

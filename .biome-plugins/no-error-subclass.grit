@@ -1,7 +1,7 @@
 language js
 
-`extends $base` as $heritage where {
-	$base <: or {
+pattern error_class() {
+	or {
 		`Error`,
 		`TypeError`,
 		`RangeError`,
@@ -14,6 +14,20 @@ language js
 		`InvariantError`,
 		`ApiError`,
 		`HTTPException`
+	}
+}
+
+`extends $base` as $heritage where {
+	$base <: or {
+		error_class(),
+		`$scope.$name` where {
+			$scope <: or {
+				`globalThis`,
+				`self`,
+				`window`
+			},
+			$name <: error_class()
+		}
 	},
 	register_diagnostic(span=$heritage, message="Only `src/core/errors.ts` defines error classes: throw `AppError` for an expected failure, `InvariantError` for a wiring mistake.")
 }

@@ -70,6 +70,12 @@ const RAW_THROWS = [
 	'throw new EvalError("x");',
 	'throw new URIError("x");',
 	'throw new AggregateError([], "x");',
+	// The class reached through the global object (2026-12-17).
+	'throw new globalThis.Error("b");',
+	'throw globalThis.TypeError("c");',
+	"throw new self.RangeError();",
+	"throw new globalThis.Error;",
+	'throw new window.AggregateError([], "x");',
 ];
 
 const ALLOWED_THROWS = [
@@ -77,6 +83,8 @@ const ALLOWED_THROWS = [
 	'throw new InvariantError("x");',
 	'throw new HTTPException(429, { res: Response.json({ error: "x" }) });',
 	"throw e;",
+	'throw new foo.Error("x");',
+	'throw new globalThis.Other("x");',
 ];
 
 const THEN_CHAIN = `export const probe = (p: Promise<number>) => p.then((n) => n + 1);
@@ -99,11 +107,18 @@ const ERROR_SUBCLASSES = [
 	"export default class extends Error {}",
 	"export const A = class extends Error {};",
 	"export const A = class Named extends RangeError {};",
+	// The class reached through the global object (2026-12-17).
+	"class A extends globalThis.Error {}",
+	"class A extends self.TypeError {}",
+	"export abstract class A<T> extends globalThis.Error { abstract value: T; }",
+	"export const A = class extends self.Error {};",
+	"export const A = class Named extends globalThis.RangeError {};",
 ];
 
 const ALLOWED_CLASSES = [
 	"export class A {}",
 	"export class A extends Base {}",
+	"export class A extends ns.Error {}",
 	"export class A extends ErrorLike {}",
 	"export interface A extends Error { code: string }",
 	"export function f<T extends Error>(t: T): T { return t; }",
@@ -152,6 +167,95 @@ export const probe: MiddlewareHandler = async (c, next) => {
 	await next();
 };
 `;
+
+const HONO_TYPES = `import type { Context, Next } from "hono";
+import { HTTPException } from "hono/http-exception";
+`;
+
+// A middleware is a function of two parameters, the context first, whatever
+// the context is named (#44, point 9, as amended on 2026-12-17); it answers
+// through its context or returns a `Response` it built itself.
+const OTHER_RESPONSES = [
+	{
+		form: "ctx.json() in an arrow whose context is ctx",
+		source: `export const probe = async (ctx, next) => {
+	if (ctx.req.header("x-block")) return ctx.json({ error: "x" }, 401);
+	await next();
+};`,
+	},
+	{
+		form: "context.text() in a function whose context is context: Context",
+		source: `export async function probe(context: Context, next: Next) {
+	if (context.req.header("x-block")) return context.text("x", 401);
+	await next();
+}`,
+	},
+	{
+		form: "c.json() in an arrow typed (c: Context, next: Next)",
+		source: `export const probe = async (c: Context, next: Next) => {
+	if (c.req.header("x-block")) return c.json({ error: "x" }, 401);
+	await next();
+};`,
+	},
+	{
+		form: "c.json() in a sync arrow",
+		source: `export const probe = (c: Context, next: Next) => {
+	if (c.req.header("x-block")) return c.json({ error: "x" }, 401);
+	return next();
+};`,
+	},
+	{
+		form: "c.body() in a sync function",
+		source: `export function probe(c: Context, next: Next) {
+	if (c.req.header("x-block")) return c.body(null, 401);
+	return next();
+}`,
+	},
+	{
+		form: "a returned new Response(…)",
+		source: middlewareReturning('new Response("x", { status: 401 })'),
+	},
+	{ form: "a returned new Response", source: middlewareReturning("new Response") },
+	{
+		form: "a returned Response.json(…)",
+		source: middlewareReturning('Response.json({ error: "x" }, { status: 401 })'),
+	},
+];
+
+const ALLOWED_MIDDLEWARE = [
+	{
+		form: "ctx.req.json() and r.json() on a fetched response",
+		source: `export const probe = async (ctx: Context, next: Next) => {
+	const body = await ctx.req.json();
+	const r = await fetch("https://example.com");
+	ctx.set("probe", String(body) + String(await r.json()));
+	await next();
+};`,
+	},
+	{
+		form: "a one-parameter helper returning Response.json(…)",
+		source: `export function limited(retryAfter: number): Response {
+	return Response.json({ error: "x", retryAfter }, { status: 429 });
+}`,
+	},
+	{
+		form: "an HTTPException's res built in a two-parameter middleware",
+		source: `export const probe = async (c: Context, next: Next) => {
+	if (c.req.header("x-block")) {
+		throw new HTTPException(429, { res: Response.json({ error: "x" }, { status: 429 }) });
+	}
+	await next();
+};`,
+	},
+	{
+		form: "c.header() and c.res.headers.set()",
+		source: `export const probe = async (c: Context, next: Next) => {
+	await next();
+	c.header("X-Probe", "1");
+	c.res.headers.set("X-Other", "2");
+};`,
+	},
+];
 
 describe("no-raw-throw plugin", () => {
 	it.each(RAW_THROWS)("rejects %s in src/", (statement) => {
@@ -217,8 +321,18 @@ describe("no-middleware-json-response plugin", () => {
 		]);
 	});
 
+	it.each(OTHER_RESPONSES)("rejects $form", ({ source }) => {
+		expect(pluginMessages("src/hono/middleware/probe.ts", `${HONO_TYPES}${source}\n`)).toEqual([
+			expect.stringMatching(/onErrorHandler/),
+		]);
+	});
+
 	it("leaves a thrown HTTPException's prepared Response alone, and reading the request", () => {
 		expect(pluginMessages("src/hono/middleware/probe.ts", PREPARED_RESPONSE)).toEqual([]);
+	});
+
+	it.each(ALLOWED_MIDDLEWARE)("leaves $form alone", ({ source }) => {
+		expect(pluginMessages("src/hono/middleware/probe.ts", `${HONO_TYPES}${source}\n`)).toEqual([]);
 	});
 
 	it.each([

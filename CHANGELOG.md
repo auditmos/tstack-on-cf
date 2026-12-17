@@ -1,3 +1,13 @@
+## [2.4.6](https://github.com/auditmos/tstack-on-cf/compare/v2.4.5...v2.4.6) (2026-12-17)
+
+
+### Bug Fixes
+
+* **core:** redact the cause's code as its message ([18706d3](https://github.com/auditmos/tstack-on-cf/commit/18706d37a07f6c6c30aa14dcaa1a48cdab3aa884))
+* **core:** the unhandled_error record carries the error's cause ([4825b39](https://github.com/auditmos/tstack-on-cf/commit/4825b39a2e4964813f25e7efd5d9261e52329b9d))
+* **db:** the readiness check logs one health_check_failed line ([83baf81](https://github.com/auditmos/tstack-on-cf/commit/83baf8100f577dc9da5638c5d73f91040c5a50a1))
+* **seed:** a failed seed writes one seed_failed line ([3743365](https://github.com/auditmos/tstack-on-cf/commit/3743365be527a177eca346de7316210da19aaad8))
+
 ## [2.4.5](https://github.com/auditmos/tstack-on-cf/compare/v2.4.4...v2.4.5) (2026-12-17)
 
 

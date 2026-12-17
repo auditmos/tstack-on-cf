@@ -190,8 +190,10 @@ export const onErrorHandler = async (
  * Hands `onErrorHandler` a thrown value that is not an `Error` (#44, point 6,
  * 2026-12-17). Hono's `compose` passes only an `Error` to `onError` and
  * rethrows anything else, which would escape `apiHono.fetch`: Cloudflare would
- * answer its own 500 and nothing would be logged. Registered right after
- * `requestId()`, so the record and the body carry the request's id. An `Error`
+ * answer its own 500 and nothing would be logged. Registered after the
+ * middlewares that only add headers (`requestId()`, so the record and the body
+ * carry the request's id; secure headers, CORS) and ahead of every other
+ * middleware and route, so its 500 carries their headers. An `Error`
  * is rethrown, for Hono to hand to `onErrorHandler` as it does today.
  */
 export const catchNonError: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {

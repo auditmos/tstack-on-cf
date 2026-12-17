@@ -1,6 +1,6 @@
 # Universal TypeScript Rules
 
-Biome and `tsc` already enforce: no explicit `any` (`noExplicitAny`), no `@ts-ignore` (`noTsIgnore`), guarded index access (`noUncheckedIndexedAccess`), no `throw new Error(…)` or `throw Error(…)` with any arguments, nor of a built-in subclass (`TypeError`, `RangeError`, …), in `src` outside tests and `*.fixture.ts` helpers (`no-raw-throw` plugin), no class extending `Error`, a built-in subclass, `AppError`, `InvariantError`, `ApiError` or `HTTPException` outside `src/core/errors.ts` (`no-error-subclass` plugin), no `.then()` chains (`no-then-chains` plugin), no response written through the context (`c.json`, `c.text`, `c.body`, `c.html`, `c.newResponse`) in `src/hono/middleware/` except `error-handler.ts` (`no-middleware-json-response` plugin), no `console` call in app source (`noConsole`, an error; only a deliberate JSON log line carries a `biome-ignore`). Fix the cause; never silence them.
+Biome and `tsc` already enforce: no explicit `any` (`noExplicitAny`), no `@ts-ignore` (`noTsIgnore`), guarded index access (`noUncheckedIndexedAccess`), no `throw new Error(…)` or `throw Error(…)` with any arguments, nor of a built-in subclass (`TypeError`, `RangeError`, …), bare or on `globalThis`, `self` or `window`, in `src` outside tests and `*.fixture.ts` helpers (`no-raw-throw` plugin), no class extending `Error`, a built-in subclass, `AppError`, `InvariantError`, `ApiError` or `HTTPException`, bare or on the global object, outside `src/core/errors.ts` (`no-error-subclass` plugin), no `.then()` chains (`no-then-chains` plugin), no response a middleware (a function of two parameters, the context first) writes through its context, whatever it is named (`c.json`, `ctx.text`, `context.body`, `.html`, `.newResponse`), and no `new Response(…)` or `Response.json(…)` it returns, in `src/hono/middleware/` except `error-handler.ts` (`no-middleware-json-response` plugin), no `console` call in app source (`noConsole`, an error; only a deliberate JSON log line carries a `biome-ignore`: `logUnhandledError`, `logHealthCheckFailure` and the demo's). Fix the cause; never silence them.
 
 ## Type Safety
 
@@ -15,7 +15,7 @@ Biome and `tsc` already enforce: no explicit `any` (`noExplicitAny`), no `@ts-ig
 
 ## Error Handling
 
-Throw a named class from `src/core/errors.ts`, never a bare `Error` or a built-in subclass — which class when is in `error-handling.md`. The plugins know a class by its name, so `throw new globalThis.Error(…)`, an alias (`const E = Error`) or an `Error` built first and thrown later break the same rules unreported. No class outside `src/core/errors.ts` extends `Error`.
+Throw a named class from `src/core/errors.ts`, never a bare `Error` or a built-in subclass — which class when is in `error-handling.md`. The plugins match syntax, not types: an alias of `Error` (`const E = Error`), a base reached another way (`extends errors.Base`), an `Error` built first and thrown later, or a middleware whose context is destructured break the same rules unreported, and review owns those. No class outside `src/core/errors.ts` extends `Error`.
 
 ## Naming
 

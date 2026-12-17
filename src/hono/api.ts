@@ -7,8 +7,11 @@ import { catchNonError, onErrorHandler } from "./middleware/error-handler";
 
 // A caller's own well-formed X-Request-Id wins; otherwise Cloudflare's ray id,
 // so one id finds the request in both this Worker's logs and the edge's.
-// `catchNonError` right after it hands `onErrorHandler` a thrown non-Error,
-// which Hono's `onError` never gets.
+// `catchNonError` hands `onErrorHandler` a thrown non-Error, which Hono's
+// `onError` never gets. It goes after the middlewares that only add headers
+// (`requestId()`, secure headers, CORS), so its 500 carries their headers, and
+// ahead of every other middleware and route. There is no header middleware
+// besides `requestId()` yet: add one between the two, anything else after.
 export const apiHono = createHono(
 	requestId({ generator: (c) => c.req.header("cf-ray") ?? crypto.randomUUID() }),
 	catchNonError,

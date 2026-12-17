@@ -1,3 +1,14 @@
+## [2.4.5](https://github.com/auditmos/tstack-on-cf/compare/v2.4.4...v2.4.5) (2026-12-17)
+
+
+### Bug Fixes
+
+* **api:** a thrown value that is not an Error gets the JSON 500 and one record ([d8d49af](https://github.com/auditmos/tstack-on-cf/commit/d8d49afb7376ac6b3aeb642feb38ee4e36a49b2e))
+* **api:** an AppError whose status is not 400-599 is a logged generic 500 ([d416b6e](https://github.com/auditmos/tstack-on-cf/commit/d416b6e65916e24facbb062a95d1f03ed066b938))
+* **components:** the root catch boundary logs nothing ([c0a9682](https://github.com/auditmos/tstack-on-cf/commit/c0a968268899606e38999aaedfb32b5eb1502aa1))
+* **core:** serverFnErrors lets through only an AppError with a 400-599 status ([99cd9cf](https://github.com/auditmos/tstack-on-cf/commit/99cd9cf52faf054f75094d2a048f70048ea1be90))
+* **demo:** no raw console line in components, and the logging test scans them ([6281f45](https://github.com/auditmos/tstack-on-cf/commit/6281f4581038dd0b427775fed1834b2702b47409))
+
 ## [2.4.4](https://github.com/auditmos/tstack-on-cf/compare/v2.4.3...v2.4.4) (2026-12-17)
 
 

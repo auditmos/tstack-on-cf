@@ -14,7 +14,11 @@ this repository:
   that writes an error body, and every body carries `code` and `requestId`.
   The body follows the error contract shared by the four Cloudflare templates,
   [#44](https://github.com/auditmos/tstack-on-cf/issues/44) (points 1 and 2):
-  - an `AppError` becomes `{ error, code, field?, requestId }` with its status;
+  - an `AppError` becomes `{ error, code, field?, requestId }` with its status.
+    `field` is there whenever the `AppError`'s is a string, the empty string
+    included, and absent only when it has none. The owner decided on
+    2026-12-17 that this one rule decides `field` in all four templates, for
+    an `AppError` as for an `HTTPException`'s prepared `field` below;
   - Hono's `HTTPException` becomes `{ error, code, field?, requestId }` with its status
     and its prepared response's headers, added to those already set (#54):
     every `Set-Cookie` is kept beside the cookies set on the context; `Vary`
@@ -321,6 +325,10 @@ reported anything. `src/error-classes.test.ts` was the only real enforcement of
   2026-12-17, for all four templates: an `AppError` is an answer the code chose
   to give, whatever its status. An unexpected failure is any other error, or
   an `HTTPException` of 500 or more.
+- **Leave out an `AppError`'s empty `field`**, as this template did until
+  2026-12-17. Rejected by the owner on 2026-12-17, for all four templates:
+  `field: ""` is a string, and an `HTTPException`'s prepared `""` was already
+  kept, so the body's `field` follows one rule whatever threw.
 - **`"Request failed"` as an `HTTPException`'s last fallback, whatever its
   status**, as this template did until 2026-12-17. Replaced by the status text
   that saas-on-cf and hono-on-cf answered with for the table's statuses, one

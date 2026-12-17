@@ -52,7 +52,7 @@ Read a JSON body only through `parseJsonBody`: `c.req.json()` throws a bare `Syn
 
 | Source | How | Body |
 |---|---|---|
-| Service | return `{ ok: false, error: AppError }`; the handler's `unwrap` throws it | `{ error, code, field?, requestId }` with the `AppError` status |
+| Service | return `{ ok: false, error: AppError }`; the handler's `unwrap` throws it | `{ error, code, field?, requestId }` with the `AppError` status; `field` whenever it is a string, `""` included |
 | Validation | `parseRequest` / `parseJsonBody` throw a `VALIDATION` `AppError` | same, 400 |
 | Middleware short-circuit (auth, rate limit) | throw `AppError`, or `HTTPException` from `hono/http-exception` | `HTTPException` → `{ error, code, field?, requestId }` plus a prepared JSON body's other fields (e.g. `retryAfter`), with its status and its prepared response's headers (e.g. `WWW-Authenticate`), cookies and `Vary` merged, `X-Request-Id` and the old body's headers ignored (`error-handling.md`); logged like the row below when its status is ≥ 500 |
 | No route matches: an unknown path, the bare `/api`, too many segments, a wrong method on a known path, a trailing slash, a preflight; or a handler returns `c.notFound()` | `apiHono.notFound` hands `onErrorHandler` an `AppError("Not Found", "NOT_FOUND", 404)` | `{ error: "Not Found", code: "NOT_FOUND", requestId }`, 404, never the URL, not logged; a `HEAD` gets the same status and headers with no body. A wrong method is a 404, not a 405 (the contract has no code for it), and a trailing slash is not matched to its route |

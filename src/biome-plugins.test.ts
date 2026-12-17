@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -107,7 +107,37 @@ describe("no-middleware-json-response plugin", () => {
 
 const NO_TS_IGNORE = "lint/suspicious/noTsIgnore";
 
+const TS_IGNORE = "// @ts-ignore\nexport const probe = 1;\n";
+const TS_IGNORE_BLOCK = "/* @ts-ignore */\nexport const probe = 1;\n";
+
+// `general.md` says lint rejects `@ts-ignore`; Biome's `recommended` preset only
+// warns, and warnings exit 0. Each path is a place biome.json overrides rules.
 describe("noTsIgnore rule", () => {
+	it("is an error at the top level of biome.json and in no override", () => {
+		const config = JSON.parse(readFileSync(join(ROOT, "biome.json"), "utf8")) as {
+			linter: { rules: { suspicious: Record<string, unknown> } };
+			overrides: unknown[];
+		};
+
+		expect(config.linter.rules.suspicious.noTsIgnore).toBe("error");
+		expect(JSON.stringify(config.overrides)).not.toContain("noTsIgnore");
+	});
+
+	it.each([
+		["// @ts-ignore", "src/core/probe.ts", TS_IGNORE],
+		["/* @ts-ignore */", "src/core/probe.ts", TS_IGNORE_BLOCK],
+		["// @ts-ignore", "src/core/probe.test.ts", TS_IGNORE],
+		["// @ts-ignore", "scripts/probe.ts", TS_IGNORE],
+		["// @ts-ignore", "src/components/probe.tsx", TS_IGNORE],
+	])("rejects %s in %s", (_form, relPath, source) => {
+		const diagnostics = lint(relPath, source).map(({ category, severity }) => ({
+			category,
+			severity,
+		}));
+
+		expect(diagnostics).toEqual([{ category: NO_TS_IGNORE, severity: "error" }]);
+	});
+
 	it("leaves // @ts-expect-error alone in src/core/probe.ts", () => {
 		const source = '// @ts-expect-error\nexport const probe: number = "x";\n';
 

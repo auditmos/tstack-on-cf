@@ -43,13 +43,21 @@ export const serverFnErrors = createMiddleware({ type: "function" }).server(
  * `result` with its `result`, the handler's value, guarded by `guardDeferred`:
  * a failure it delivers later goes through `forClient` like a throw. The
  * request may be over by then, so its id is read now, when there is something
- * to guard; `guardDeferred` never reports a failure before it returns.
+ * to guard; `guardDeferred` never reports a failure before it returns. A
+ * failure of the walk itself (a getter it reads throws) is thrown now, through
+ * `forClient`, and a source wrapped before it reports under the same id.
  */
 function guardResult<T extends object>(result: T, where: Where): T {
 	// Start's types leave it out, but the handler's value is the context's `result`.
 	const value = (result as { result?: unknown }).result;
 	let requestId = "";
-	const guarded = guardDeferred(value, (failure) => forClient(failure, where, () => requestId));
+	let guarded: unknown;
+	try {
+		guarded = guardDeferred(value, (failure) => forClient(failure, where, () => requestId));
+	} catch (failure) {
+		requestId = currentRequestId();
+		throw forClient(failure, where, () => requestId);
+	}
 	if (guarded === value) return result;
 	requestId = currentRequestId();
 	return { ...result, result: guarded };

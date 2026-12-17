@@ -136,7 +136,7 @@ this repository:
     its parse order (`parseObject`, `parseObjectPhase2`) says: an array, a
     `Map`, a `Set`, a typed array it lists (not `Float16Array`), a boxed
     string, a `Date`, a promise, an error. `sentByClass` in
-    `guard-deferred.ts` follows that code, and a table test checks each row
+    `seroval-sends.ts` follows that code, and a table test checks each row
     against seroval itself.
   - A getter the walk reads while the boundary runs and that throws is
     handled like a throw (#56): the call rejects with the handling's answer

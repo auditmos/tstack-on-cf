@@ -268,7 +268,9 @@ type Steps = Partial<Record<"next" | "return" | "throw", (...args: unknown[]) =>
  * `source`'s own enumerable properties, walked, and the well-known symbols
  * seroval sends. An async one whose `source` has a `Symbol.iterator` too is
  * guarded sync through it as well, each iterator made by `source` itself (a
- * class reading a private field works). When `source` is its own iterator
+ * class reading a private field works). It has `source`'s
+ * `Symbol.asyncDispose`, guarded (`guardDispose`), when `source` has one, so
+ * `await using` on the server takes it. When `source` is its own iterator
  * (a generator), so is the wrapper: it has the `next`, `return` and `throw` that `source` has
  * (`guardSteps`), for a caller on the server. Else each iterator it makes
  * guards one `source` makes; a failure until it is made (calling
@@ -319,6 +321,7 @@ function buildIterable(
 			}
 		});
 	}
+	guardDispose(wrapper, source, session);
 	const properties = walk(Object.fromEntries(Object.entries(source)), session) as object;
 	for (const [key, value] of Object.entries(properties)) {
 		// A guarded `next`, `return` or `throw` stays: `source`'s own is what it guards.
@@ -328,6 +331,24 @@ function buildIterable(
 		if (!Object.hasOwn(wrapper, symbol)) put(wrapper, "object", symbol, value);
 	}
 	return wrapper;
+}
+
+/**
+ * Gives `wrapper` a `Symbol.asyncDispose` when `source` has one (a function),
+ * so `await using` takes the wrapper as it takes `source`: it calls
+ * `source`'s, on `source`, and a failure becomes `onFailure`'s answer.
+ */
+function guardDispose(wrapper: object, source: object, session: Session): void {
+	if (typeof Symbol.asyncDispose !== "symbol") return;
+	const dispose = (source as Partial<AsyncDisposable>)[Symbol.asyncDispose];
+	if (typeof dispose !== "function") return;
+	hide(wrapper, Symbol.asyncDispose, async () => {
+		try {
+			return await dispose.call(source);
+		} catch (failure) {
+			throw session.onFailure(failure);
+		}
+	});
 }
 
 /**

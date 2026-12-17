@@ -5,6 +5,7 @@ import {
 	CF_RAY,
 	callServerFn,
 	DATABASE_PASSWORD,
+	failureOf,
 	LEAK,
 	overTheWire,
 	rejectSoon,
@@ -207,6 +208,99 @@ describe("row 2: an array that also has Symbol.asyncIterator", () => {
 		expect(failure).toBeInstanceOf(AppError);
 		expect(failure).toMatchObject(INTERNAL);
 		expect(await wire).not.toContain(DATABASE_PASSWORD);
+		expect(errorSpy).toHaveBeenCalledTimes(1);
+	});
+});
+
+/** An async generator over two rows whose `finally` records itself and closes a cursor, which throws `failure`, if given. */
+function disposableRows(events: string[], failure?: unknown): AsyncGenerator<Bag> {
+	const close = (): void => {
+		if (failure !== undefined) throw failure;
+	};
+	return (async function* () {
+		try {
+			yield* ROWS;
+		} finally {
+			events.push("finally");
+			close();
+		}
+	})();
+}
+
+/** An async iterable with an `asyncDispose` of its own that reads a private field: it works only on the source. */
+class DisposableRows {
+	#events: string[];
+	constructor(events: string[]) {
+		this.#events = events;
+	}
+	async *[Symbol.asyncIterator]() {
+		yield* ROWS;
+	}
+	async [Symbol.asyncDispose]() {
+		this.#events.push("disposed");
+	}
+}
+
+/** What the boundary gives another server function on the server for `rows`. */
+async function wrapperOf(rows: unknown): Promise<Bag> {
+	const { result } = await callServerFn({ rows });
+	return (result as Bag).rows as Bag;
+}
+
+describe("row 3: Symbol.asyncDispose", () => {
+	it("an async generator another server function takes with `await using`: leaving the block reaches the generator's own, no record", async () => {
+		const events: string[] = [];
+		const rows = disposableRows(events);
+		{
+			await using taken = (await wrapperOf(rows)) as unknown as AsyncGenerator<Bag>;
+			expect(await taken.next()).toEqual({ done: false, value: { n: 1 } });
+			expect(events).toEqual([]);
+		}
+
+		expect(events).toEqual(["finally"]);
+		expect(await rows.next()).toEqual({ done: true, value: undefined });
+		expect(errorSpy).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["an async generator", true, () => disposableRows([])],
+		["a class instance with an asyncDispose method", true, () => new DisposableRows([])],
+		[
+			"a plain async iterable",
+			false,
+			() => ({
+				async *[Symbol.asyncIterator]() {
+					yield* ROWS;
+				},
+			}),
+		],
+	] as const)("%s: the wrapper has Symbol.asyncDispose: %s", async (_label, has, make) => {
+		const wrapper = (await wrapperOf(make())) as Record<symbol, unknown>;
+
+		expect(Symbol.asyncDispose in wrapper).toBe(has);
+		expect(typeof wrapper[Symbol.asyncDispose]).toBe(has ? "function" : "undefined");
+	});
+
+	it("a class instance's asyncDispose is called on the instance, so its private field reads", async () => {
+		const events: string[] = [];
+		const wrapper = (await wrapperOf(new DisposableRows(events))) as unknown as AsyncDisposable;
+		await wrapper[Symbol.asyncDispose]();
+
+		expect(events).toEqual(["disposed"]);
+		expect(errorSpy).not.toHaveBeenCalled();
+	});
+
+	it("a throw while the source is disposed rejects with the 500 INTERNAL AppError, never the message, one record", async () => {
+		const events: string[] = [];
+		const rows = disposableRows(events, new Error(LEAK));
+		const wrapper = (await wrapperOf(rows)) as unknown as AsyncGenerator<Bag> & AsyncDisposable;
+		await wrapper.next();
+		const failure = await failureOf(wrapper[Symbol.asyncDispose]());
+
+		expect(events).toEqual(["finally"]);
+		expect(failure).toBeInstanceOf(AppError);
+		expect(failure).toMatchObject(INTERNAL);
+		expect(JSON.stringify(failure)).not.toContain(DATABASE_PASSWORD);
 		expect(errorSpy).toHaveBeenCalledTimes(1);
 	});
 });

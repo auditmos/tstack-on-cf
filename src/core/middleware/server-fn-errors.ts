@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { createSerializationAdapter, isNotFound, isRedirect } from "@tanstack/react-router";
 import { createMiddleware } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
-import { AppError, type ErrorCode } from "@/core/errors";
+import { AppError, type ErrorCode, isAnswerableAppError } from "@/core/errors";
 import { logUnhandledError } from "@/core/unhandled-error";
 import { guardDeferred } from "./guard-deferred";
 
@@ -11,7 +11,9 @@ import { guardDeferred } from "./guard-deferred";
  * as global function middleware, so it wraps the handler, the validators and
  * every later middleware:
  *
- * - `AppError` → rethrown with `requestId` set, not logged
+ * - `AppError` whose status is an integer from 400 to 599 → rethrown with
+ *   `requestId` set, not logged; one with any other status is a wiring
+ *   mistake, handled as "anything else" below
  * - `redirect()`, `notFound()`, a `Response` → rethrown unchanged for Start to handle
  * - anything else, a thrown `null`, `""`, `0` or `false` included → logged once
  *   by `logUnhandledError`, then replaced by a 500 `INTERNAL` `AppError`, so its
@@ -108,7 +110,7 @@ function currentRequestId(): string {
 function forClient(error: unknown, where: Where, requestOf: () => string): unknown {
 	if (isRedirect(error) || isNotFound(error) || error instanceof Response) return error;
 	const requestId = requestOf();
-	if (error instanceof AppError) {
+	if (isAnswerableAppError(error)) {
 		error.requestId = requestId;
 		return error;
 	}

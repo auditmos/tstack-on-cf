@@ -300,6 +300,42 @@ describe("serverFnErrors", () => {
 		expect(thrown).not.toHaveProperty("requestId");
 		expect(errorSpy).not.toHaveBeenCalled();
 	});
+
+	// The owner's decision of 2026-12-17 (#44, point 6): only a 400–599 status is an answer.
+	it.each([600, 200, 302, 399, Number.NaN, 503.5])(
+		"logs an AppError with status %s once and replaces it with the 500 INTERNAL",
+		async (status) => {
+			const wiring = new AppError("deliberate", "INTERNAL", status);
+			const thrown = await thrownBy(chainThrowing(wiring));
+
+			expect(thrown).toBeInstanceOf(AppError);
+			expect(thrown).not.toBe(wiring);
+			expect(thrown).toMatchObject({
+				message: "Internal server error",
+				code: "INTERNAL",
+				status: 500,
+				requestId: CF_RAY,
+			});
+			expect(loggedRecord()).toEqual({
+				message: "unhandled_error",
+				requestId: CF_RAY,
+				method: "GET",
+				route: "serverFn:listClients",
+				error: { name: "AppError", message: "deliberate", stack: expect.any(String) },
+			});
+		},
+	);
+
+	it.each([400, 499, 500, 503, 599])(
+		"lets an AppError with status %i through, not logged",
+		async (status) => {
+			const answer = new AppError("deliberate", "INTERNAL", status);
+
+			expect(await thrownBy(chainThrowing(answer))).toBe(answer);
+			expect(answer.requestId).toBe(CF_RAY);
+			expect(errorSpy).not.toHaveBeenCalled();
+		},
+	);
 });
 
 /**

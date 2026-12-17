@@ -95,6 +95,14 @@ describe("logUnhandledError error.cause", () => {
 		});
 	});
 
+	it("redacts a secret in the cause's code as in its message", () => {
+		expect(loggedCause(causedBy(neonError("refused", `E_${PASSWORD}`)))).toEqual({
+			name: "NeonDbError",
+			message: "refused",
+			code: "E_[redacted]",
+		});
+	});
+
 	it.each([
 		["a number", 23505],
 		["null", null],

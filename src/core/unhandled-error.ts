@@ -207,7 +207,8 @@ function errorName(error: Error): string {
 /**
  * The error's `cause`, where Drizzle keeps the database's reason: its own
  * message holds only the SQL. `name` and `message` are found and redacted as
- * the error's own, `code` kept when it is a string; one level deep, no stack.
+ * the error's own, `code` kept when it is a string and redacted the same way
+ * (a SQLSTATE is unchanged); one level deep, no stack.
  * `undefined` when there is none (Drizzle sets `cause: undefined`) or its read throws.
  */
 function describeCause(error: Error, secrets: string[]): CauseRecord | undefined {
@@ -220,7 +221,7 @@ function describeCause(error: Error, secrets: string[]): CauseRecord | undefined
 	return {
 		name: redactLogged(errorName(cause), secrets),
 		message: redactLogged(describeValue(readField(cause, "message")), secrets),
-		...(typeof code === "string" ? { code } : {}),
+		...(typeof code === "string" ? { code: redactLogged(code, secrets) } : {}),
 	};
 }
 

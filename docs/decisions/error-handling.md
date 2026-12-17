@@ -149,6 +149,11 @@ this repository:
     source. A wrapped iterator passes `next`, `return` and `throw` to its
     source at once, in any state, so ending it early, also by seroval's
     dispose when Start cancels the response, reaches the source's `return`.
+    One exception: a sync one's first failure is its last step, as a
+    generator's is, because seroval reads a sync iterable on past a throw
+    to `done` and keeps only the last throw. After it, `next` and `return`
+    answer done, `throw` throws, and the source is not called again. A
+    step is done when its `done` is truthy, as seroval reads it.
     The wrapper of a generator, async or sync, is one too, so a server
     function or loader on the server can still step it. The walk is
     `guardDeferred` in `src/core/middleware/guard-deferred.ts`.

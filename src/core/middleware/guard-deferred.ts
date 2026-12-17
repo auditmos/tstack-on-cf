@@ -397,9 +397,12 @@ function guardIterable(source: object, protocol: Protocol, session: Session): ob
  * step before it is in, so ending early reaches the source straight away. Its
  * step's value is walked, not awaited: a promise item stays a promise, and
  * later items still come. A failure, the source's or the walk's, becomes
- * `onFailure`'s answer.
+ * `onFailure`'s answer. A sync one's first failure is its last step, as a
+ * generator's is (seroval reads on to `done`): after it, `next` and `return`
+ * answer done, `throw` throws, and `iterator` is not called again.
  */
 function guardSteps(target: object, iterator: Steps, protocol: Protocol, session: Session): object {
+	let failed = false;
 	for (const name of ["next", "return", "throw"] as const) {
 		if (name !== "next" && typeof iterator[name] !== "function") continue;
 		const call = (args: unknown[]): unknown =>
@@ -409,9 +412,11 @@ function guardSteps(target: object, iterator: Steps, protocol: Protocol, session
 			name,
 			protocol === Symbol.iterator
 				? (...args: unknown[]) => {
+						if (failed) return finished(name, args, session);
 						try {
 							return walkedStep(call(args), session);
 						} catch (failure) {
+							failed = true;
 							throw session.onFailure(failure);
 						}
 					}
@@ -425,6 +430,12 @@ function guardSteps(target: object, iterator: Steps, protocol: Protocol, session
 		);
 	}
 	return target;
+}
+
+/** What a sync wrapper's `name` answers once its source failed: done, as a finished generator. */
+function finished(name: keyof Steps, args: unknown[], session: Session): IteratorResult<unknown> {
+	if (name === "throw") throw session.onFailure(args[0]);
+	return { done: true, value: name === "return" ? args[0] : undefined };
 }
 
 /** `step`, an iterator's result, with its value walked; done when its `done` is truthy, as seroval reads it. */

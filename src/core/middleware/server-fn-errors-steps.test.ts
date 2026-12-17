@@ -1,5 +1,15 @@
 import { type MockInstance, vi } from "vitest";
-import { type Bag, CF_RAY, callServerFn, overTheWire } from "./server-fn-call.fixture";
+import { AppError } from "@/core/errors";
+import {
+	type Bag,
+	CF_RAY,
+	callServerFn,
+	DATABASE_PASSWORD,
+	LEAK,
+	overTheWire,
+	viaSyncIterable,
+	withGetter,
+} from "./server-fn-call.fixture";
 
 // How a guarded iterable reads its source's steps (#56, round 2): `done` as
 // seroval reads it (finding 1), a sync source's first failure as its last
@@ -99,4 +109,110 @@ describe("serverFnErrors on a source step's done, read as seroval reads it", () 
 			expect(errorSpy).not.toHaveBeenCalled();
 		},
 	);
+});
+
+const INTERNAL = { message: "Internal server error", code: "INTERNAL", status: 500 };
+
+/** A generator object whose `next` counts its calls. */
+function counted(rows: Iterator<unknown>): { rows: Iterator<unknown>; calls: () => number } {
+	let calls = 0;
+	const next = rows.next.bind(rows);
+	Object.defineProperty(rows, "next", {
+		value: (...args: [] | [unknown]) => {
+			calls++;
+			return next(...args);
+		},
+		configurable: true,
+		writable: true,
+	});
+	return { rows, calls: () => calls };
+}
+
+/** A sync source that yields 1, then fails with `failure` in one way or another, more than once if it can. */
+const FAILING_TWICE: [string, (failure: unknown) => { rows: unknown; calls: () => number }][] = [
+	[
+		"a generator yielding 1, then one item with a throwing getter",
+		(failure) =>
+			counted(
+				(function* () {
+					yield 1;
+					yield withGetter({}, "x", failure);
+				})(),
+			),
+	],
+	[
+		"a generator yielding 1, then two items with a throwing getter",
+		(failure) =>
+			counted(
+				(function* () {
+					yield 1;
+					yield withGetter({}, "x", failure);
+					yield withGetter({}, "y", failure);
+				})(),
+			),
+	],
+	[
+		"an iterator whose next throws on calls 2 and 3, then ends",
+		(failure) =>
+			iterableOf("sync", (call) => {
+				if (call === 2 || call === 3) throw failure;
+				return call === 1 ? { done: false, value: 1 } : { done: true, value: undefined };
+			}),
+	],
+	[
+		"an iterator whose next throws from call 2 on",
+		(failure) =>
+			iterableOf("sync", (call) => {
+				if (call >= 2) throw failure;
+				return { done: false, value: 1 };
+			}),
+	],
+];
+
+describe("serverFnErrors on a sync iterable that would fail more than once", () => {
+	it.each(FAILING_TWICE)(
+		"%s, with an Error: the client reads 1, then the 500 INTERNAL AppError; one record; next is not called after the failure",
+		async (_form, make) => {
+			const { rows, calls } = make(new Error(LEAK));
+			const { client, wire } = overTheWire(await callServerFn({ rows }));
+			const got = viaSyncIterable((client as Bag).rows);
+			const sentWire = await wire;
+
+			expect(got.before).toEqual([1]);
+			expect(got.failure).toBeInstanceOf(AppError);
+			expect(got.failure).toMatchObject({ ...INTERNAL, requestId: CF_RAY });
+			expect(sentWire).not.toContain(DATABASE_PASSWORD);
+			expect(errorSpy).toHaveBeenCalledTimes(1);
+			expect(calls()).toBe(2);
+		},
+	);
+
+	it.each(FAILING_TWICE)(
+		"%s, with an AppError: the client reads 1, then the AppError whole; nothing is logged; next is not called after it",
+		async (_form, make) => {
+			const { rows, calls } = make(new AppError("Taken", "CONFLICT", 409, "email"));
+			const { client, wire } = overTheWire(await callServerFn({ rows }));
+			const got = viaSyncIterable((client as Bag).rows);
+			await wire;
+
+			expect(got.before).toEqual([1]);
+			expect(got.failure).toBeInstanceOf(AppError);
+			expect(got.failure).toMatchObject({ message: "Taken", code: "CONFLICT", requestId: CF_RAY });
+			expect(errorSpy).not.toHaveBeenCalled();
+			expect(calls()).toBe(2);
+		},
+	);
+
+	it("after the failure, the wrapper on the server is finished: next and return answer done, throw throws, the source is not called", async () => {
+		const { rows, calls } = FAILING_TWICE[1]?.[1](new Error(LEAK)) ?? expect.fail("no row");
+		const wrapper = ((await callServerFn({ rows })).result as Bag).rows as Generator<unknown>;
+
+		expect(wrapper.next()).toEqual({ done: false, value: 1 });
+		expect(() => wrapper.next()).toThrow(AppError);
+		expect(wrapper.next()).toEqual({ done: true, value: undefined });
+		expect(wrapper.return("early")).toEqual({ done: true, value: "early" });
+		expect(() => wrapper.throw(new AppError("Mine", "CONFLICT", 409))).toThrow("Mine");
+		expect(calls()).toBe(2);
+		expect(errorSpy).toHaveBeenCalledTimes(1);
+	});
 });

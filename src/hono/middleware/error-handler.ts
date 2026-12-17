@@ -136,7 +136,8 @@ async function httpExceptionBody(
  * the request's id — the same one `requestId()` sends as `X-Request-Id` and the
  * log line records — so a client's report can be matched to the log.
  *
- * - `AppError` → `{ error, code, field?, requestId }` with its status
+ * - `AppError` → `{ error, code, field?, requestId }` with its status; `field`
+ *   whenever it is a string, the empty string included, as for an `HTTPException`
  * - `HTTPException` (Hono's own middleware throws these) → `{ error, code, field?, requestId }`
  *   plus a prepared JSON body's other fields, with its status; logged when its
  *   status is 500 or more. Its prepared response's headers are added to those
@@ -161,7 +162,7 @@ export const onErrorHandler: ErrorHandler<{ Bindings: Env }> = async (err, c) =>
 		const body = {
 			error: err.message,
 			code: err.code,
-			...(err.field ? { field: err.field } : {}),
+			...(typeof err.field === "string" ? { field: err.field } : {}),
 			requestId,
 		};
 		return c.json(body, err.status as ContentfulStatusCode);

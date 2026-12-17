@@ -2,7 +2,7 @@ import type { Context, ErrorHandler } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { routePath } from "hono/route";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { AppError, type ErrorCode } from "@/core/errors";
+import { type ErrorCode, isAnswerableAppError } from "@/core/errors";
 import { logUnhandledError } from "@/core/unhandled-error";
 
 /**
@@ -136,8 +136,10 @@ async function httpExceptionBody(
  * the request's id — the same one `requestId()` sends as `X-Request-Id` and the
  * log line records — so a client's report can be matched to the log.
  *
- * - `AppError` → `{ error, code, field?, requestId }` with its status; `field`
- *   whenever it is a string, the empty string included, as for an `HTTPException`
+ * - `AppError` whose status is an integer from 400 to 599 → `{ error, code,
+ *   field?, requestId }` with its status; `field` whenever it is a string, the
+ *   empty string included, as for an `HTTPException`. Any other status (600,
+ *   200, 302) is a wiring mistake, handled as "anything else" below
  * - `HTTPException` (Hono's own middleware throws these) → `{ error, code, field?, requestId }`
  *   plus a prepared JSON body's other fields, with its status; logged when its
  *   status is 500 or more. Its prepared response's headers are added to those
@@ -150,7 +152,8 @@ async function httpExceptionBody(
  * - anything else → logged, then a generic 500 `{ error, code: "INTERNAL", requestId }`
  *   whose message never leaves the Worker
  *
- * An `AppError` is a deliberate answer, so it is never logged, whatever its status.
+ * An `AppError` with a 400–599 status is a deliberate answer, so it is never
+ * logged, a 5xx included.
  */
 export const onErrorHandler: ErrorHandler<{ Bindings: Env }> = async (err, c) => {
 	const requestId = c.get("requestId");
@@ -158,7 +161,7 @@ export const onErrorHandler: ErrorHandler<{ Bindings: Env }> = async (err, c) =>
 	const logUnexpected = () =>
 		logUnhandledError(err, { requestId, method: c.req.method, route: routePath(c, -1) }, c.env);
 
-	if (err instanceof AppError) {
+	if (isAnswerableAppError(err)) {
 		const body = {
 			error: err.message,
 			code: err.code,

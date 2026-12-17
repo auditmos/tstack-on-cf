@@ -32,6 +32,21 @@ export class AppError extends Error {
 }
 
 /**
+ * An `AppError` a boundary answers as it is: one whose status is an integer
+ * from 400 to 599, a 5xx included (#44, point 6, 2026-12-17). Any other status
+ * (600, 200, 302) is a wiring mistake: `onErrorHandler` and `serverFnErrors`
+ * log it and answer the generic 500, as for an `InvariantError`.
+ */
+export function isAnswerableAppError(error: unknown): error is AppError {
+	return (
+		error instanceof AppError &&
+		Number.isInteger(error.status) &&
+		error.status >= 400 &&
+		error.status <= 599
+	);
+}
+
+/**
  * A state that only occurs when the code itself is wrong — a wiring mistake or
  * a broken contract, never something a caller could fix. Deliberately not an
  * `AppError`: the API's error handler sends an `AppError`'s message to the

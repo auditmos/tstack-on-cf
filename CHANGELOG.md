@@ -1,3 +1,22 @@
+## [2.4.1](https://github.com/auditmos/tstack-on-cf/compare/v2.4.0...v2.4.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **server-fn:** a failure while a guarded iterable makes its iterator goes through onFailure ([#56](https://github.com/auditmos/tstack-on-cf/issues/56)) ([446f303](https://github.com/auditmos/tstack-on-cf/commit/446f303e368e98acd577d9fda77553aaecb17fa2))
+* **server-fn:** a getter that throws while the result is walked is handled like a throw ([#56](https://github.com/auditmos/tstack-on-cf/issues/56)) ([874fa38](https://github.com/auditmos/tstack-on-cf/commit/874fa3856bdffa0fc4b1118378252c41137ce3c3))
+* **server-fn:** a guarded iterable's step is done when its done is truthy ([#56](https://github.com/auditmos/tstack-on-cf/issues/56)) ([c7f3011](https://github.com/auditmos/tstack-on-cf/commit/c7f3011f11b814d53341a62ff8fdf0dd2123c80e))
+* **server-fn:** a sync iterable's first failure is its last step ([#56](https://github.com/auditmos/tstack-on-cf/issues/56)) ([4cc1188](https://github.com/auditmos/tstack-on-cf/commit/4cc1188ea8f7f126d9a34740a06562a1f2506611))
+* **server-fn:** a wrapper reads its source's Symbol.iterator on the source itself ([#57](https://github.com/auditmos/tstack-on-cf/issues/57)) ([5eae15a](https://github.com/auditmos/tstack-on-cf/commit/5eae15a3a89ffd510960b4e1597e01a151dfe758))
+* **server-fn:** an array with Symbol.asyncIterator reaches the client as an array ([#57](https://github.com/auditmos/tstack-on-cf/issues/57)) ([dd5cb2e](https://github.com/auditmos/tstack-on-cf/commit/dd5cb2eee4f09314efe1519e22b6707fa0c5125e))
+* **server-fn:** an async iterable failing to make its iterator after the first record fails only its iteration ([#57](https://github.com/auditmos/tstack-on-cf/issues/57)) ([bd69927](https://github.com/auditmos/tstack-on-cf/commit/bd69927ab27ae8640716140181cb0ccdd02313b4)), closes [#56](https://github.com/auditmos/tstack-on-cf/issues/56)
+* **server-fn:** an async iterable's wrapper keeps its source's Symbol.asyncDispose ([#57](https://github.com/auditmos/tstack-on-cf/issues/57)) ([3dc7e3f](https://github.com/auditmos/tstack-on-cf/commit/3dc7e3f0a4556cf30038ba487a09ad4b0698f897))
+* **server-fn:** an iterable whose wrapper could not be built fails at every place that reaches it ([#56](https://github.com/auditmos/tstack-on-cf/issues/56)) ([20989fa](https://github.com/auditmos/tstack-on-cf/commit/20989faf4c9735e530e6440fab1ffde0a1a242a6))
+* **server-fn:** guard sync iterables in a server function's result like async ones ([#56](https://github.com/auditmos/tstack-on-cf/issues/56)) ([58ee0be](https://github.com/auditmos/tstack-on-cf/commit/58ee0be9bd2e532b4d9760e26e16eb1304627ad4))
+* **server-fn:** leave alone what seroval sends by its class, as its parse order says ([#56](https://github.com/auditmos/tstack-on-cf/issues/56)) ([4f688a7](https://github.com/auditmos/tstack-on-cf/commit/4f688a7dc9812bb277e0aefb7772130344544bd1))
+* **theme:** a ui-theme <html> cannot take as a class leaves the error page up ([#58](https://github.com/auditmos/tstack-on-cf/issues/58)) ([f35fddb](https://github.com/auditmos/tstack-on-cf/commit/f35fddb4cc9a4e0d7479f609a30ec3fdd9ab1b33))
+* **theme:** the root error page follows the chosen theme ([#58](https://github.com/auditmos/tstack-on-cf/issues/58)) ([5565342](https://github.com/auditmos/tstack-on-cf/commit/55653428ef5b8158d81547f0bc3bd29b98bda5f6))
+
 # [2.4.0](https://github.com/auditmos/tstack-on-cf/compare/v2.3.0...v2.4.0) (2026-12-17)
 
 

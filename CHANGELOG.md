@@ -1,3 +1,11 @@
+## [2.4.9](https://github.com/auditmos/tstack-on-cf/compare/v2.4.8...v2.4.9) (2026-12-21)
+
+
+### Bug Fixes
+
+* **start:** refuse server function calls from other sites ([ba55821](https://github.com/auditmos/tstack-on-cf/commit/ba558213dfad06f742f40efc427e926a7c547b80))
+* **theme:** hydrate without an error once a theme is chosen ([f489680](https://github.com/auditmos/tstack-on-cf/commit/f4896804f202bc255c17b2e6d3689ddc2e365251))
+
 ## [2.4.8](https://github.com/auditmos/tstack-on-cf/compare/v2.4.7...v2.4.8) (2026-12-21)
 
 

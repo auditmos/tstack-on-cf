@@ -111,6 +111,12 @@ describe("deploy-time secret validation", () => {
 		expect(runbook).toMatch(/bindings\.secret\(\)/);
 	});
 
+	// `cf` lets an empty secret through, so an environment's first deploy goes
+	// through the script that checks the file it uploads.
+	it.each(["dev", "staging", "production"])("starts %s with the checked first deploy", (env) => {
+		expect(fencedBlocks(runbook)).toContain(`pnpm run first-deploy:${env}`);
+	});
+
 	it.each(SECRET_NAMES)("names %s", (secret) => {
 		expect(runbook).toContain(secret);
 	});
@@ -146,7 +152,7 @@ describe("every pnpm command the runbook prints is real", () => {
 // `cf` names a Worker in full where Wrangler derived it from `--env`, so a
 // renamed Worker leaves these commands pointing at one that does not exist.
 describe("every Worker the docs name is one the config deploys", () => {
-	const names = ["dev", "staging", "prod"].map(
+	const names = ["dev", "staging", "production"].map(
 		(mode) => config({ mode, isPreview: false }).worker.name,
 	);
 

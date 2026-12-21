@@ -17,7 +17,8 @@ count.txt
 
 # Worker secrets
 .dev.vars*
-!.dev.vars.example
+!.dev.vars*.example
+# the names staging and production used before .dev.vars.<env>
 .staging.vars
 .production.vars
 

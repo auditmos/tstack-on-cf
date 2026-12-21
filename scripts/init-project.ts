@@ -6,7 +6,7 @@
  * 2. Rename the project in package.json, cloudflare.config.ts and the docs that
  *    quote it (skip if already renamed).
  * 3. Warn if cloudflare.config.ts has no Worker for a deployed mode.
- * 4. Fan out *.example templates into per-environment files (skip if exists).
+ * 4. Create cf's .env and each environment's secrets file from its *.example (skip if exists).
  * 5. Print a next-steps checklist.
  */
 
@@ -15,6 +15,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 import cloudflareConfig from "../cloudflare.config";
+import { ENVIRONMENTS, secretsFile } from "./secret-files";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const ORIGINAL_WORKER_NAME = "tanstack-start-app";
@@ -22,7 +23,6 @@ export const ORIGINAL_WORKER_NAME = "tanstack-start-app";
 type RenameTarget =
 	| { file: string; mode: "package-name" }
 	| { file: string; mode: "all-occurrences"; needle: string };
-type EnvTemplate = { template: string; targets: string[] };
 type RenameResult = "renamed" | "skipped" | "missing";
 type FanoutResult = "copied" | "skipped" | "no-template";
 
@@ -33,21 +33,15 @@ const RENAME_TARGETS: RenameTarget[] = [
 	{ file: "docs/release-runbook.md", mode: "all-occurrences", needle: ORIGINAL_WORKER_NAME },
 ];
 
-/**
- * Committed templates, and the per-environment files each one becomes. Both
- * follow the `<real file>.example` convention, so which template produces which
- * file is readable without consulting this list.
- */
-export const ENV_TEMPLATES: EnvTemplate[] = [
-	{ template: ".env.example", targets: [".env"] },
-	{ template: ".dev.vars.example", targets: [".dev.vars", ".staging.vars", ".production.vars"] },
-];
+/** The gitignored files a checkout needs, each copied from its `<file>.example`. */
+export const ENV_FILES = [".env", ...ENVIRONMENTS.map(secretsFile)];
 
-const DEPLOYED_MODES = ["staging", "prod"];
+const DEPLOYED_MODES = ["staging", "production"];
 
 const NEXT_STEPS = [
-	"Fill DB credentials in .dev.vars / .staging.vars / .production.vars",
+	"Fill DB credentials in .dev.vars{,.staging,.production}",
 	"  Get from https://console.neon.tech (DATABASE_HOST/USERNAME/PASSWORD).",
+	"  Check them with: pnpm check:secrets",
 	"(optional) Set CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN in .env",
 	"  or run `pnpm exec cf auth login` instead.",
 	"Run migrations: pnpm run db:generate:dev && pnpm run db:migrate:dev",
@@ -120,15 +114,15 @@ function modesWithoutWorker(modes: string[]): string[] {
 }
 
 /**
- * Copies one template to one target, unless the target is already there.
+ * Copies a file's example to the file, unless it is already there.
  *
  * Never overwriting is what makes the whole script re-runnable: by the second
  * run the targets hold real credentials, and a bootstrap step that clobbers
  * them is worse than one that was never run.
  */
-export function fanoutEnv(template: string, target: string, root: string = ROOT): FanoutResult {
-	const templatePath = path.join(root, template);
+export function fanoutEnv(target: string, root: string = ROOT): FanoutResult {
 	const targetPath = path.join(root, target);
+	const templatePath = `${targetPath}.example`;
 	if (!fs.existsSync(templatePath)) return "no-template";
 	if (fs.existsSync(targetPath)) return "skipped";
 	fs.mkdirSync(path.dirname(targetPath), { recursive: true });
@@ -165,12 +159,10 @@ function stepVerifyModes(): void {
 
 function stepFanoutEnv(): void {
 	console.log("\n[3/4] Create per-environment env files");
-	for (const { template, targets } of ENV_TEMPLATES) {
-		for (const target of targets) {
-			const result = fanoutEnv(template, target);
-			const detail = result === "copied" ? `from ${template}` : result;
-			console.log(`      ${symbolFor(result)} ${target} (${detail})`);
-		}
+	for (const file of ENV_FILES) {
+		const result = fanoutEnv(file);
+		const detail = result === "copied" ? `from ${file}.example` : result;
+		console.log(`      ${symbolFor(result)} ${file} (${detail})`);
 	}
 }
 

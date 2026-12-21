@@ -1,0 +1,12 @@
+# Secrets for production, copied to .dev.vars.production. `pnpm first-deploy:production`
+# uploads every key in it, and the db:*:production scripts connect with it. After that
+# deploy, change a secret on the Worker too (docs/release-runbook.md).
+#
+# Left empty on purpose: `pnpm check:secrets production` stops on an empty value, and would
+# accept a placeholder. Keep the quotes: without them a value ends at the first #. Write
+# a $ inside a value as \$, or $NAME is expanded.
+
+# With the database name and SSL mode: ep-xxx.region.aws.neon.tech/neondb?sslmode=require
+DATABASE_HOST=""
+DATABASE_USERNAME=""
+DATABASE_PASSWORD=""

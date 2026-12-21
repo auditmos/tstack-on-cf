@@ -21,7 +21,7 @@ paths:
 ## Secrets Management
 
 - Never hardcode secrets
-- Use `.dev.vars` for local dev (gitignored)
+- Use `.dev.vars` for local dev (gitignored); staging and production have their own file, see `cloudflare-deployment.md`
 - Remote secrets are set per deployed Worker — follow `docs/release-runbook.md`
 - Access same as env vars: `env.SECRET_NAME`
 

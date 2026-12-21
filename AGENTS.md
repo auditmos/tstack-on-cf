@@ -27,7 +27,7 @@ Every coding agent reads this file; never add a `CLAUDE.md`, because Claude Code
 - `src/hono/api/` — endpoints: thin handlers that `unwrap` a service's result
 - `src/hono/services/` — business logic, returns `Result<T>`
 - `src/hono/middleware/` — Hono middleware, incl. `onErrorHandler`, the one error renderer, and `catchNonError`, which hands it a thrown value that is not an `Error`
-- `cloudflare.config.ts` — Worker configuration, one Worker per `--mode` (`dev`, `staging`, `prod`)
+- `cloudflare.config.ts` — Worker configuration, one Worker per `--mode` (`dev`, `staging`, `production`)
 - `src/server.ts` — custom CF Workers entry (routes `/api/*` → Hono, rest → TanStack)
 - `src/start.tsx` — `createStart` options: `defaultSsr`, the global function middleware `serverFnErrors` (every server function's error boundary) and the serialization adapter `appErrorAdapter` (an `AppError` reaches the browser whole), both from `src/core/middleware/server-fn-errors.ts`
 - `src/integrations/tanstack-query/` — query client setup (`src/router.tsx` provides it and wires SSR hydration)
@@ -40,6 +40,7 @@ pnpm dev                  # dev server (port 3000)
 pnpm build                # optimised build of the dev Worker
 pnpm serve                # preview the last build
 pnpm run deploy           # build + cf deploy (bare `pnpm deploy` is pnpm's own command)
+pnpm check:secrets        # is every .dev.vars* complete? names only, never values
 pnpm test                 # run all tests
 pnpm test:watch           # watch mode
 pnpm test:coverage        # with coverage

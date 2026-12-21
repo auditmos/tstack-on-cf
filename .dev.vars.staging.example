@@ -1,0 +1,12 @@
+# Secrets for staging, copied to .dev.vars.staging. `pnpm first-deploy:staging` uploads
+# every key in it, and the db:*:staging scripts connect with it. After that deploy, change
+# a secret on the Worker too (docs/release-runbook.md).
+#
+# Left empty on purpose: `pnpm check:secrets staging` stops on an empty value, and would
+# accept a placeholder. Keep the quotes: without them a value ends at the first #. Write
+# a $ inside a value as \$, or $NAME is expanded.
+
+# With the database name and SSL mode: ep-xxx.region.aws.neon.tech/neondb?sslmode=require
+DATABASE_HOST=""
+DATABASE_USERNAME=""
+DATABASE_PASSWORD=""

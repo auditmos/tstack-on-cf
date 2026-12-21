@@ -2,7 +2,8 @@ import { bindings, defineConfig } from "cf/config";
 
 // Source of truth for the Worker's secret names. Drives the generated `Env`,
 // and makes `cf deploy` fail with a named list when one was never set.
-// `SECRET_NAMES` in src/core/unhandled-error.ts must list the same names.
+// `SECRET_NAMES` in src/core/unhandled-error.ts and each `.dev.vars*.example`
+// must list the same names; `pnpm check:secrets` checks the filled-in files.
 const secrets = {
 	DATABASE_HOST: bindings.secret(),
 	DATABASE_USERNAME: bindings.secret(),
@@ -30,6 +31,9 @@ const shared = {
 // `--mode` picks the Worker. Reachability is stated in each one rather than
 // inherited: `workersDev` is the <name>.<subdomain>.workers.dev URL,
 // `previewUrls` covers the per-version URLs.
+//
+// Vite calls a build nobody gave a mode `production` too. This file cannot tell
+// the two apart; `requireMode` in scripts/vite-guards.ts can, and refuses it.
 export default defineConfig(({ mode }) => {
 	switch (mode) {
 		// `cf dev` runs as `development`, Vitest as `test`, and commands that
@@ -63,7 +67,7 @@ export default defineConfig(({ mode }) => {
 					env: { CLOUDFLARE_ENV: bindings.text("staging"), ...secrets },
 				},
 			};
-		case "prod":
+		case "production":
 			return {
 				worker: {
 					...shared,
@@ -79,9 +83,7 @@ export default defineConfig(({ mode }) => {
 					env: { CLOUDFLARE_ENV: bindings.text("production"), ...secrets },
 				},
 			};
-		// `production` lands here on purpose: it is Vite's default for a build, so
-		// a `cf deploy` that forgot its `--mode` would otherwise release production.
 		default:
-			throw new Error(`No Worker for mode "${mode}". Pass --mode dev, staging or prod.`);
+			throw new Error(`No Worker for mode "${mode}". Pass --mode dev, staging or production.`);
 	}
 });

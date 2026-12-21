@@ -13,13 +13,9 @@ const commented = source
 
 const workerFor = (mode?: string) => config({ mode, isPreview: false }).worker;
 
-/** Each deployed environment, and the `--mode` that selects it. */
-const DEPLOYED = [
-	{ env: "staging", mode: "staging" },
-	{ env: "production", mode: "prod" },
-] as const;
-
-const MODES = ["dev", "staging", "prod"] as const;
+/** Every environment. Each one's name is also the `--mode` that selects it. */
+const MODES = ["dev", "staging", "production"] as const;
+const DEPLOYED = ["staging", "production"] as const;
 
 describe("cloudflare.config.ts", () => {
 	it.each(MODES)("declares the database credentials of %s as secrets, not text", (mode) => {
@@ -47,8 +43,8 @@ describe("cloudflare.config.ts", () => {
 		expect(new Set(names).size).toBe(MODES.length);
 	});
 
-	it.each(DEPLOYED)("tells the $env Worker which environment it is", ({ env, mode }) => {
-		expect(workerFor(mode).env.CLOUDFLARE_ENV.value).toBe(env);
+	it.each(MODES)("tells the %s Worker which environment it is", (mode) => {
+		expect(workerFor(mode).env.CLOUDFLARE_ENV.value).toBe(mode);
 	});
 
 	// Local dev, the test runtime and commands that build nothing never pass a
@@ -57,10 +53,8 @@ describe("cloudflare.config.ts", () => {
 		expect(workerFor(mode)).toEqual(workerFor("dev"));
 	});
 
-	// `production` is what Vite calls a build nobody gave a mode. Answering it
-	// with any Worker makes a forgotten `--mode` a green deploy of the wrong one.
-	it.each(["production", "stagin"])("refuses mode %s instead of picking a Worker", (mode) => {
-		expect(() => workerFor(mode)).toThrow(/Pass --mode dev, staging or prod/);
+	it.each(["prod", "stagin"])("refuses mode %s instead of picking a Worker", (mode) => {
+		expect(() => workerFor(mode)).toThrow(/Pass --mode dev, staging or production/);
 	});
 
 	// Reachability that is inherited from a platform default is reachability a
@@ -73,8 +67,8 @@ describe("cloudflare.config.ts", () => {
 	// The demo API is public unauthenticated CRUD, so production reachable at a
 	// guessable workers.dev URL is the one default worth overriding outright.
 	it("keeps production off the workers.dev subdomain", () => {
-		expect(workerFor("prod").workersDev).toBe(false);
-		expect(workerFor("prod").previewUrls).toBe(false);
+		expect(workerFor("production").workersDev).toBe(false);
+		expect(workerFor("production").previewUrls).toBe(false);
 	});
 });
 
@@ -124,7 +118,7 @@ describe("package.json deploy scripts", () => {
 	const SCRIPTS = [
 		{ build: "build", deploy: "deploy", mode: "dev" },
 		{ build: "build:staging", deploy: "deploy:staging", mode: "staging" },
-		{ build: "build:production", deploy: "deploy:production", mode: "prod" },
+		{ build: "build:production", deploy: "deploy:production", mode: "production" },
 	];
 
 	it.each(SCRIPTS)("$build builds mode $mode", ({ build, mode }) => {

@@ -1,3 +1,11 @@
+# Secrets for local development, copied to .dev.vars. The local Worker and the db:*:dev
+# scripts read them. Plain configuration (CLOUDFLARE_ENV) lives in cloudflare.config.ts,
+# and `cf`'s own credentials in .env.
+#
+# Keep the quotes: without them a value ends at the first #. Use single quotes around a
+# value that contains a $, because the db scripts expand $NAME otherwise.
+
+# With the database name and SSL mode: ep-xxx.region.aws.neon.tech/neondb?sslmode=require
 DATABASE_HOST=""
 DATABASE_USERNAME=""
 DATABASE_PASSWORD=""

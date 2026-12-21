@@ -12,7 +12,7 @@ Use it as the starting point for your next project — clone it, rename it, wire
 
 1. Click **Use this template** on GitHub (or `gh repo create --template`).
 2. `pnpm install`.
-3. `pnpm run init-project` — prompts for a kebab-case project name, renames the project in `cloudflare.config.ts` + `package.json`, and fans out `.env.example` → `.env` and `.dev.vars.example` → `.dev.vars` / `.staging.vars` / `.production.vars`. Idempotent — re-runnable, never overwrites filled-in files. The script's "Next steps" output lists every field that still needs a value.
+3. `pnpm run init-project` — prompts for a kebab-case project name, renames the project in `cloudflare.config.ts` + `package.json`, and creates `.env` and each environment's secrets file (`.dev.vars`, `.dev.vars.staging`, `.dev.vars.production`) from its `.example`. Idempotent — re-runnable, never overwrites filled-in files. The script's "Next steps" output lists every field that still needs a value.
 4. Provision a Neon database and fill `DATABASE_HOST/USERNAME/PASSWORD` in `.dev.vars` (and the staging / production variants when you deploy them).
 5. Run `pnpm cf-typegen && pnpm db:migrate:dev && pnpm dev`.
 6. *(Optional, when you're done with the demo)* delete `src/db/client/` and `src/hono/api/clients.ts`. Then start modelling your own domain.
@@ -70,10 +70,12 @@ The app runs on http://localhost:3000. API endpoints are served under `/api/*`.
 | `pnpm build` | Optimised build of the `dev` Worker |
 | `pnpm budget` | Check per-route Brotli limits after a build |
 | `pnpm serve` | Preview the last build locally |
-| `pnpm build:{staging,production}` | Build for a specific env (`--mode staging` / `--mode prod` picks the Worker in `cloudflare.config.ts`) |
+| `pnpm build:{staging,production}` | Build for a specific env (`--mode staging` / `--mode production` picks the Worker in `cloudflare.config.ts`) |
 | `pnpm run deploy` | Build and deploy to the default (`dev`) Cloudflare Workers config — needs `pnpm run`, as bare `deploy` is pnpm's own workspace command |
 | `pnpm deploy:staging` | Build the staging Worker and deploy that build with `cf` |
 | `pnpm deploy:production` | Build the production Worker and deploy that build with `cf` |
+| `pnpm check:secrets` | Check that every environment's secrets file is complete, or only the ones named: `pnpm check:secrets staging`. Prints names, never values |
+| `pnpm first-deploy:{dev,staging,production}` | Check the secrets file, build, and deploy with the secrets in it. For an environment that was never deployed |
 | `pnpm cf-typegen` | Generate `Env` and the runtime types from `cloudflare.config.ts` (gitignored — run it once per checkout) |
 | `pnpm test` / `pnpm test:watch` / `pnpm test:coverage` | Vitest |
 | `pnpm types` | `tsc --noEmit` type-check |
@@ -87,7 +89,7 @@ The app runs on http://localhost:3000. API endpoints are served under `/api/*`.
 | `pnpm deps` / `pnpm deps:update` | Check / apply dependency updates via taze |
 | `pnpm release` | semantic-release |
 
-All `db:*` scripts load secrets via `@dotenvx/dotenvx` from `.dev.vars`, `.staging.vars`, or `.production.vars`.
+All `db:*` scripts load secrets via `@dotenvx/dotenvx` from `.dev.vars`, `.dev.vars.staging`, or `.dev.vars.production`.
 
 Knowing the deploy scripts is not the same as knowing the order to run them in. Releasing is a manual procedure by decision, and the [Release & rollback runbook](docs/release-runbook.md) is that procedure: migrate, build, deploy and verify per environment, plus how to ship to a fraction of traffic first and how to get back to a working version.
 
@@ -189,14 +191,14 @@ export default defineConfig(({ mode }) => {
 					env: { CLOUDFLARE_ENV: bindings.text("dev"), ...secrets },
 				},
 			};
-		// …"staging" and "prod" return their own Worker the same way
+		// …"staging" and "production" return their own Worker the same way
 	}
 });
 ```
 
-The build evaluates this file for one `--mode` and gets one complete Worker, so nothing is inherited behind your back: what the environments share is spread from `shared` and `secrets`. A build without a mode is an error rather than a guess — Vite calls it `production`, which is why the production Worker's mode is `prod`.
+The build evaluates this file for one `--mode` and gets one complete Worker, so nothing is inherited behind your back: what the environments share is spread from `shared` and `secrets`. A build without a mode is an error rather than a guess: Vite would run it as `production`, so `requireMode` in `scripts/vite-guards.ts` stops it unless `--mode production` was typed.
 
-`DATABASE_HOST`, `DATABASE_USERNAME`, and `DATABASE_PASSWORD` are **secrets**: they reach the Worker via `.dev.vars` locally and as Worker secrets once deployed (see [Secrets & Environments](#secrets--environments)). `secrets` is the single source of truth for their names. `Env` is inferred from it, so types come out the same on a fresh checkout with no secrets file, and `cf deploy` fails with a named list when one was never set on the Worker.
+`DATABASE_HOST`, `DATABASE_USERNAME`, and `DATABASE_PASSWORD` are **secrets**: they reach the Worker from a `.dev.vars` file locally and as Worker secrets once deployed (see [Secrets & Environments](#secrets--environments)). `secrets` is the single source of truth for their names. `Env` is inferred from it, so types come out the same on a fresh checkout with no secrets file, and `cf deploy` fails with a named list when one was never set on the Worker.
 
 - There is no Wrangler here. Do not add a `wrangler.jsonc`: nothing reads one beside this file, and a build that finds only a `wrangler.jsonc` fails.
 - Prefer `domains` over `triggers.fetch()` routes — see `.claude/rules/cloudflare-deployment.md`.
@@ -221,7 +223,7 @@ Production is deliberately unreachable until you fill in its custom domain. The
 demo API is public unauthenticated CRUD (see [Security posture](#security-posture))
 and a `workers.dev` URL is guessable, so the template will not put that
 combination on the internet for you. Uncomment the `domains` line in the
-`prod` case, or set `workersDev` back to `true` if you actually want the
+`production` case, or set `workersDev` back to `true` if you actually want the
 subdomain.
 
 #### Smart Placement
@@ -264,7 +266,13 @@ You can extend this handler with Queue consumers, scheduled events, or Durable O
 
 ### Secrets & Environments
 
-Secrets live in per-environment `.vars` files, never committed:
+One file per environment, never committed. The Worker and the `db:*` scripts read the same one, and each has a committed `.example` beside it:
+
+| File | Used by |
+| ---- | ------- |
+| `.dev.vars` | `pnpm dev`, `db:*:dev`, `first-deploy:dev` |
+| `.dev.vars.staging` | `db:*:staging`, `first-deploy:staging` |
+| `.dev.vars.production` | `db:*:production`, `first-deploy:production` |
 
 ```bash
 # .dev.vars
@@ -273,24 +281,27 @@ DATABASE_USERNAME="neondb_owner"
 DATABASE_PASSWORD="npg_xxx"
 ```
 
-For staging/production, create `.staging.vars` / `.production.vars` with the same three keys. The local DB tooling (Drizzle migrations, etc.) reads them, and the first deploy of each environment uploads them as the Worker's secrets:
+Each file lists every secret, because they are never merged. `pnpm check:secrets` names what is missing, empty or not declared in `cloudflare.config.ts`, and never prints a value. `pnpm dev` and every build give the same report as a warning.
+
+An environment's first deploy uploads its file, and stops before the build if the check fails:
 
 ```bash
-pnpm run build:staging
-pnpm exec cf deploy --prebuilt --mode staging --secrets-file .staging.vars
+pnpm first-deploy:staging
 ```
 
-Every key in the file becomes a secret, so keep anything else out of it. After that, `pnpm deploy:staging` keeps what is set, and a single secret is changed by name:
+After that, `pnpm deploy:staging` keeps what is set, and stops when a secret declared since was never set on the Worker. A single secret is changed by name, and in the file too, because the `db:*` scripts read it there:
 
 ```bash
 pnpm exec cf workers secrets update DATABASE_PASSWORD --worker tanstack-start-app-staging --type secret_text
 ```
 
+> **`pnpm serve` uses the secrets of the build it previews.** After `pnpm build:production` or a production deploy, that is `.dev.vars.production`, so the local preview reads and writes the production database. Run `pnpm build` first to preview against dev.
+
 Never write `DATABASE_*` values into `cloudflare.config.ts` — it declares their names, with `bindings.secret()`.
 
 **Store every secret as its raw value, never percent-encoded.** The app encodes `DATABASE_USERNAME` and `DATABASE_PASSWORD` itself when it builds the connection string (`connectionString` in `src/db/connection-string.ts`, used by the Worker, `scripts/seed.ts` and the drizzle configs), so a password with `/`, `#`, `?`, `%`, `@` or a space works as it is. `DATABASE_HOST` goes in as it is, database name and query included.
 
-> **Before deploying this change** (#51): check every environment for a username or password stored percent-encoded as a workaround, such as `p%2Fw` stored for a password whose middle character is a slash. It is now read as the literal characters `%2F` and no longer authenticates. Look for a `%` followed by two hex digits in your `.dev.vars`, `.staging.vars` and `.production.vars` and wherever you keep the values you uploaded as Worker secrets (Cloudflare will not show a secret back), and store the raw value instead.
+> **Before deploying this change** (#51): check every environment for a username or password stored percent-encoded as a workaround, such as `p%2Fw` stored for a password whose middle character is a slash. It is now read as the literal characters `%2F` and no longer authenticates. Look for a `%` followed by two hex digits in your `.dev.vars`, `.dev.vars.staging` and `.dev.vars.production` and wherever you keep the values you uploaded as Worker secrets (Cloudflare will not show a secret back), and store the raw value instead.
 
 Invalid settings (an empty or unset value, or ones that make no valid connection string) fail at the first database use with an error that names the three variables and holds no value: `/api/health/live` still answers 200, `/api/health/ready` answers 503 `disconnected`, and a route that queries answers the generic 500. Logs redact each secret of 8+ characters both raw and percent-encoded, and a failed query's parameters.
 

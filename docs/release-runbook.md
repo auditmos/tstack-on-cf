@@ -73,9 +73,14 @@ const secrets = {
 };
 ```
 
-Every mode spreads the same object into its `env`, and
-`src/secrets-contract.test.ts` fails when a mode, the log's redaction list or
-`.dev.vars.example` disagrees.
+Every mode spreads the same object into its `env`. Tests fail when a mode, the
+log's redaction list or one of the three `.dev.vars*.example` files disagrees.
+
+The values live in one gitignored file per environment: `.dev.vars`,
+`.dev.vars.staging` and `.dev.vars.production`. The `db:*` scripts connect with
+them, from your machine, and an environment's first deploy uploads its file.
+`pnpm check:secrets` names every secret that is missing or empty in them, and
+every key that is not a declared secret. It never prints a value.
 
 **`cf deploy` refuses to ship when a declared secret was never set on the
 Worker, and names the ones that are missing.** That check is the safety net this
@@ -84,35 +89,43 @@ reports success and a Worker that returns 500 on every request that touches the
 database. With it, the release stops before it starts.
 
 **A Worker's first deploy has to bring its secrets with it.** There is no Worker
-to set them on yet, so the check above stops the ordinary deploy script. Build,
-then pass the file once:
+to set them on yet, so the check above stops the ordinary deploy script. Migrate
+the environment's database as in [The sequence](#the-sequence), then run the one
+for the environment you are creating:
 
 ```bash
-pnpm run build:staging
-pnpm exec cf deploy --prebuilt --mode staging --secrets-file .staging.vars
+pnpm run first-deploy:dev
+pnpm run first-deploy:staging
+pnpm run first-deploy:production
 ```
 
-Every key in that file is uploaded as a secret, so it must hold the three
-`DATABASE_*` names and nothing else. **A file made before the move to `cf` still
-has `CLOUDFLARE_ENV=dev` in it: delete that line**, or staging will report itself
-as dev. A literal `$` in a value is written `\$`.
+It runs `check:secrets` on that environment's file, builds, and deploys with
+`--secrets-file`. The check matters here because `cf` only looks for a name: it
+uploads an empty secret as an empty string, and any other key as one more secret.
+**A file made before the move to `cf` still has `CLOUDFLARE_ENV=dev` in it**, which
+would make staging report itself as dev; the check stops on it, so delete that
+line. A literal `$` in a value is written `\$`: the check cannot tell a `$NAME`
+that `cf` will expand from one that belongs to the value.
 
-Later deploys keep the secrets already set. To change one, name the Worker; the
-command asks for the value and leaves the others alone:
+Running it again later replaces the Worker's secrets with the file's.
+
+Ordinary deploys keep the secrets already set. When you declare a new one, set it
+on every deployed Worker before you deploy the code that needs it. To set or
+change one, name the Worker; the command asks for the value and leaves the others
+alone:
 
 ```bash
 pnpm exec cf workers secrets update DATABASE_PASSWORD --worker tanstack-start-app-staging --type secret_text
 ```
 
-Separately, create `.staging.vars` and `.production.vars` locally with the same
-keys. Those are read by `dotenvx` for the `db:*` scripts — migrations run from
-your machine against the database directly, not through the Worker. They are
-gitignored; see `.dev.vars.example` for the shape.
+Change it in that environment's `.dev.vars` file too, or the next migration
+connects with the old value.
 
 ## The sequence
 
-Every environment follows the same four steps in the same order. Nothing here
-is optional, and step 4 is not "it deployed without an error".
+Every environment follows the same four steps in the same order; only its first
+deploy uses `first-deploy:*` for steps 2 and 3. Nothing here is optional, and
+step 4 is not "it deployed without an error".
 
 1. **Migrate** — apply pending schema changes and confirm they landed.
 2. **Build** — produce an environment-scoped bundle, which bakes that
@@ -171,7 +184,7 @@ pnpm run deploy:production
 Then verify against your custom domain.
 
 Production ships with `workersDev: false` and `previewUrls: false`, so **it is
-not reachable until you configure a custom domain** in the `prod` case of
+not reachable until you configure a custom domain** in the `production` case of
 `cloudflare.config.ts`. A production deploy that appears to have nowhere to
 answer has not failed — it is waiting for that decision. Prefer `domains` over a
 `triggers.fetch()` route; see `.claude/rules/cloudflare-deployment.md`.
@@ -251,7 +264,7 @@ already live.
 
 ```bash
 pnpm run build:production
-pnpm exec cf workers versions create --prebuilt --mode prod        # uploads; releases nothing
+pnpm exec cf workers versions create --prebuilt --mode production  # uploads; releases nothing
 pnpm exec cf workers versions list --worker tanstack-start-app-production   # note the new version id
 pnpm exec cf workers deployments create --worker tanstack-start-app-production --strategy percentage \
   --versions '[{"version_id":"<new-id>","percentage":10},{"version_id":"<current-id>","percentage":90}]'
@@ -287,14 +300,15 @@ reachability already applied, together with the mode they came from.
 | ----------- | -------- | ------ |
 | dev | `dev` | `tanstack-start-app` |
 | staging | `staging` | `tanstack-start-app-staging` |
-| production | `prod` | `tanstack-start-app-production` |
+| production | `production` | `tanstack-start-app-production` |
 
 Two mistakes that used to ship the wrong Worker now stop instead:
 
 - **Deploying another environment's build.** The deploy scripts repeat the mode,
   and `cf` refuses output recorded under a different one.
-- **Leaving the mode out.** Vite then calls the build `production`, a mode the
-  config rejects. That is why production's own mode is `prod`.
+- **Leaving the mode out.** Vite then runs the build as `production`, and
+  `requireMode` in `scripts/vite-guards.ts` refuses that unless
+  `--mode production` is on the command line.
 
 Build with the scripts, not `cf build --mode`: `cf` does not pass a mode on to
 TanStack Start builds and fails with "does not currently support `--mode`".

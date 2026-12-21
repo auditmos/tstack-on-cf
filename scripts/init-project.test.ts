@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { ENV_TEMPLATES, fanoutEnv, ORIGINAL_WORKER_NAME, renameProject } from "./init-project";
+import { ENV_FILES, fanoutEnv, ORIGINAL_WORKER_NAME, renameProject } from "./init-project";
 
 const ROOT = resolve(__dirname, "..");
 
@@ -52,13 +52,12 @@ describe("env template fan-out", () => {
 	// Renaming a template without renaming it here leaves the bootstrap step
 	// reporting "no-template" for every file a cloner needs, and it reports that
 	// as a normal outcome rather than an error.
-	it.each(ENV_TEMPLATES)("ships the $template template it promises to copy", ({ template }) => {
-		expect(existsSync(resolve(ROOT, template))).toBe(true);
+	it.each(ENV_FILES)("ships the example it promises to copy to %s", (file) => {
+		expect(existsSync(resolve(ROOT, `${file}.example`))).toBe(true);
 	});
 
-	it("names a template for every per-environment file the README tells you to fill", () => {
-		const targets = ENV_TEMPLATES.flatMap((t) => t.targets);
-		expect(targets).toEqual([".env", ".dev.vars", ".staging.vars", ".production.vars"]);
+	it("creates every file the README tells you to fill", () => {
+		expect(ENV_FILES).toEqual([".env", ".dev.vars", ".dev.vars.staging", ".dev.vars.production"]);
 	});
 
 	describe("copying", () => {
@@ -74,7 +73,7 @@ describe("env template fan-out", () => {
 		});
 
 		it("copies the template to a target that is not there yet", () => {
-			expect(fanoutEnv(".dev.vars.example", ".dev.vars", root)).toBe("copied");
+			expect(fanoutEnv(".dev.vars", root)).toBe("copied");
 			expect(readFileSync(join(root, ".dev.vars"), "utf8")).toBe('DATABASE_HOST=""\n');
 		});
 
@@ -82,12 +81,12 @@ describe("env template fan-out", () => {
 		it("leaves a filled-in target alone on a re-run", () => {
 			writeFileSync(join(root, ".dev.vars"), 'DATABASE_HOST="real"\n');
 
-			expect(fanoutEnv(".dev.vars.example", ".dev.vars", root)).toBe("skipped");
+			expect(fanoutEnv(".dev.vars", root)).toBe("skipped");
 			expect(readFileSync(join(root, ".dev.vars"), "utf8")).toBe('DATABASE_HOST="real"\n');
 		});
 
 		it("reports a missing template rather than writing an empty file", () => {
-			expect(fanoutEnv(".gone.example", ".gone", root)).toBe("no-template");
+			expect(fanoutEnv(".gone", root)).toBe("no-template");
 			expect(existsSync(join(root, ".gone"))).toBe(false);
 		});
 	});

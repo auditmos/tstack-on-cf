@@ -6,46 +6,20 @@ import config from "../cloudflare.config";
 const ROOT = resolve(__dirname, "..");
 const WORKFLOW_DIR = resolve(ROOT, ".github", "workflows");
 
-/**
- * The template for `.dev.vars`, named the way Cloudflare's own tooling expects:
- * `<real file>.example`, the same shape as `.env.example`. Deploy-to-Cloudflare
- * reads this name to prompt for a Worker's secrets, so the convention buys
- * something concrete beyond consistency.
- */
-const EXAMPLE_VARS = ".dev.vars.example";
-
-/** Names of the bindings of one kind that a mode's Worker declares. */
-function declared(mode: string, type: "secret" | "text"): string[] {
+/** Names of the secrets a mode's Worker declares. */
+function declaredSecrets(mode: string): string[] {
 	return Object.entries(config({ mode, isPreview: false }).worker.env)
-		.filter(([, binding]) => binding.type === type)
+		.filter(([, binding]) => binding.type === "secret")
 		.map(([name]) => name)
 		.sort();
 }
 
-/** Keys of a dotenv-style file, ignoring comments and blank lines. */
-function loadEnvKeys(file: string): string[] {
-	return readFileSync(resolve(ROOT, file), "utf8")
-		.split("\n")
-		.map((line) => line.trim())
-		.filter((line) => line.length > 0 && !line.startsWith("#"))
-		.map((line) => line.split("=")[0]?.trim() ?? "")
-		.filter((key) => key.length > 0);
-}
-
+// The files that hold the values have their own tests: scripts/secret-files.test.ts.
 describe("secrets contract", () => {
-	const exampleKeys = loadEnvKeys(EXAMPLE_VARS).sort();
-
 	// The log redacts only the secrets it knows by name, so a secret added to
 	// cloudflare.config.ts but not to SECRET_NAMES would reach the log in clear.
-	it.each(["dev", "staging", "prod"])("mode %s declares exactly the log's SECRET_NAMES", (mode) => {
-		expect(declared(mode, "secret")).toEqual([...SECRET_NAMES].sort());
-	});
-
-	// `.staging.vars` and `.production.vars` start as copies of this template,
-	// and a first deploy uploads one whole with `--secrets-file`: a var listed
-	// here would become a secret that overrides the config's own value.
-	it("lists every secret, and nothing else, in the example vars template", () => {
-		expect(exampleKeys).toEqual(declared("dev", "secret"));
+	it.each(["dev", "staging", "production"])("mode %s declares the log's SECRET_NAMES", (mode) => {
+		expect(declaredSecrets(mode)).toEqual([...SECRET_NAMES].sort());
 	});
 });
 

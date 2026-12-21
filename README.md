@@ -119,7 +119,7 @@ Knowing the deploy scripts is not the same as knowing the order to run them in. 
 ```
 src/
 ├── server.ts                  # CF Workers entry — routes /api/* → Hono, rest → TanStack Start
-├── start.tsx                  # Start options: server-function error boundary, AppError adapter
+├── start.tsx                  # Start options: server-function CSRF check and error boundary, AppError adapter
 ├── router.tsx                 # TanStack Router instance
 ├── routes/                    # File-based routes (auto-generates routeTree.gen.ts)
 │   ├── __root.tsx
@@ -528,6 +528,8 @@ const clientsEndpoint = createHono(requireApiKey);
 Attach it per endpoint, or on the `createHono()` call in `src/hono/api.ts` to cover every mounted route at once. Existing call sites are untouched — `createHono()` with no arguments is exactly what it was, an unauthenticated endpoint.
 
 **Server functions need their own check.** They never reach Hono, so nothing attached above protects them. Write a `createMiddleware({ type: "function" })` that throws the same `AppError`, and attach it to one function with `.middleware([...])`, or to all of them in `functionMiddleware` in `src/start.tsx`, after `serverFnErrors`.
+
+**Other sites cannot call a server function.** `createCsrfMiddleware` in `src/start.tsx` answers 403 to a call that does not come from the app's own pages, or does not say where it comes from, as `curl` does not. That stops another site from using a visitor's login, and nothing more: a script can still send the right headers, so it is no substitute for authentication. `/api/*` has no such check. A bearer token needs none; if you log API users in with a cookie, add Hono's own `csrf()` middleware.
 
 Hono's own middleware works here too: `createHono(bearerAuth({ token: … }))` throws an `HTTPException`, which `onErrorHandler` renders as `{ error: "Unauthorized", code: "UNAUTHORIZED", requestId }` with the 401's `WWW-Authenticate` header intact. Put middleware you write in `src/hono/middleware/`, and make it throw rather than `return c.json(...)` — a returned body skips `onErrorHandler` and loses its `requestId`, so the `no-middleware-json-response` Biome plugin fails lint on it, whatever the context is named, on `c.text`, `c.body`, `c.html` and `c.newResponse`, and on a `new Response(…)` or `Response.json(…)` the middleware returns itself.
 

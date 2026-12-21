@@ -36,7 +36,7 @@ Every coding agent reads this file; never add a `CLAUDE.md`, because Claude Code
 - `docs/release-runbook.md` — how to release each environment and roll back
 - `cloudflare.config.ts` — Worker configuration, one Worker per `--mode` (`dev`, `staging`, `production`)
 - `src/server.ts` — custom CF Workers entry (routes `/api/*` → Hono, rest → TanStack)
-- `src/start.tsx` — `createStart` options: `defaultSsr`, the global function middleware `serverFnErrors` (every server function's error boundary) and the serialization adapter `appErrorAdapter` (an `AppError` reaches the browser whole), both from `src/core/middleware/server-fn-errors.ts`
+- `src/start.tsx` — `createStart` options: `defaultSsr`, the CSRF check on server functions (a call from another site gets a 403), the global function middleware `serverFnErrors` (every server function's error boundary) and the serialization adapter `appErrorAdapter` (an `AppError` reaches the browser whole), both from `src/core/middleware/server-fn-errors.ts`
 - `src/integrations/tanstack-query/` — query client setup (`src/router.tsx` provides it and wires SSR hydration)
 - Path alias: `@/*` → `src/*`
 

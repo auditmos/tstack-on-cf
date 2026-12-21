@@ -6,12 +6,12 @@ Releasing this Worker is a manual procedure. This document is the procedure —
 follow it top to bottom for the environment you are releasing, and do not
 reconstruct it from memory at the moment you need it most.
 
-The builds and `cf deploy --dry-run` were run against cf 1.2.0 in this
-repository. Commands that change a live Worker were only checked with
-`--dry-run`, which prints the API request instead of sending it — add it to any
-of them to see what you are about to do. `cf` is in beta, so repeat that check
-after a major bump. Where a command behaves differently from what its name
-suggests, that is written down rather than left to be discovered.
+The commands were run with cf 1.2.0 on 2026-12-21, against the live staging and
+production Workers of a project made from this template; only `pnpm deploy:dev`
+was not. Add `--dry-run` to one that changes a Worker to see the API request
+instead of sending it. `cf` is in beta, so check them that way again after a
+major bump. Where a command behaves differently from what its name suggests,
+that is written down rather than left to be discovered.
 
 Sign in once with `pnpm exec cf auth login`; `cf` does not reuse a Wrangler
 login. In automation, set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
@@ -125,13 +125,20 @@ pnpm exec cf workers secrets update DATABASE_PASSWORD --worker <project>-staging
 Change it in that environment's `.dev.vars` file too, or the next migration
 connects with the old value.
 
+After a rollback, Cloudflare refuses this command with error 10215, because the
+latest version is not the one that is live. Deploy the fixed code first, or give
+the latest version all of the traffic again, then change the secret.
+
 ## The sequence
 
 Every environment follows the same four steps in the same order; only its first
 deploy adds `--secrets-file` to step 3. Nothing here is optional, and
 step 4 is not "it deployed without an error".
 
-1. **Migrate** — apply pending schema changes and confirm they landed.
+1. **Migrate** — apply pending schema changes and confirm they landed. The
+   template ships migrations for dev only, so generate the environment's own
+   before its first release and commit the new folder. Without it,
+   `db:migrate` exits 1 and prints no error.
 2. **Build** — produce an environment-scoped bundle, which bakes that
    environment's name, vars and routing into the build output.
 3. **Deploy** — upload the built bundle.
@@ -158,7 +165,7 @@ curl -sS https://<project>-dev.<your-subdomain>.workers.dev/api/health/ready
 ### staging
 
 ```bash
-pnpm db:generate:staging      # only after changing a table definition
+pnpm db:generate:staging      # before the first release, then after changing a table definition
 pnpm db:migrate:staging
 pnpm build:staging
 pnpm deploy:staging
@@ -176,7 +183,7 @@ be looked at here before it is promoted.
 ### production
 
 ```bash
-pnpm db:generate:production   # only after changing a table definition
+pnpm db:generate:production   # before the first release, then after changing a table definition
 pnpm db:migrate:production
 pnpm build:production
 pnpm deploy:production
@@ -255,6 +262,9 @@ pnpm exec cf workers deployments create --worker <project>-production --body '{
 }'
 ```
 
+Visitors can get the bad version for up to 30 seconds more, so wait before you
+decide that the rollback failed.
+
 The message is not decoration: `cf workers deployments list` shows it, and it is
 what tells the next person whether this version is broken or merely superseded.
 
@@ -266,7 +276,9 @@ Three limits, all of which matter more at 02:00 than they do now:
   exists.
 - **A secret changed since that version blocks it.** Cloudflare refuses the
   deployment until you add `--bypass-deployment-checks`. Check first that the old
-  code works with the credentials that are valid now.
+  code works with the credentials that are valid now. The reverse holds too: you
+  [cannot change a secret](#once-per-environment-secrets) while an older version
+  is live.
 - **It rolls back one Worker.** Environments are separate Workers with separate
   version histories, so a rollback in production leaves staging as it was.
 

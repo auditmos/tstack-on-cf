@@ -65,6 +65,19 @@ describe.each(releasableEnvironments())("release sequence for %s", (env) => {
 	});
 });
 
+// The template ships only dev's migrations, and drizzle-kit's migrate exits 1
+// with no message when the folder is missing.
+describe("an environment's first migration", () => {
+	it.each(ENVIRONMENTS.filter((env) => env !== "dev"))(
+		"is generated before %s is migrated",
+		(env) => {
+			const [generate, migrate] = fencedBlocks(environmentSection(read(RUNBOOK), env)).split("\n");
+			expect(generate).toMatch(new RegExp(`^pnpm db:generate:${env} .*# .*first release`));
+			expect(migrate).toBe(`pnpm db:migrate:${env}`);
+		},
+	);
+});
+
 // The migration gate is manual on purpose. Written as a decision it survives
 // the next person asking why there is no pipeline; written as nothing at all it
 // reads like an oversight and gets "fixed" by automating a destructive step.
@@ -89,6 +102,15 @@ describe("recovery and staged rollout name their commands", () => {
 
 	it("documents rollback with the command that performs it", () => {
 		expect(section("Rolling back")).toContain("cf workers deployments create");
+	});
+
+	it("says a rollback takes a while to reach visitors", () => {
+		expect(section("Rolling back")).toMatch(/30 seconds/);
+	});
+
+	it("says a secret cannot be changed until the latest version is live again", () => {
+		expect(section("Once per environment: secrets")).toContain("10215");
+		expect(section("Rolling back")).toContain("(#once-per-environment-secrets)");
 	});
 
 	it("documents gradual rollout with the command that performs it", () => {

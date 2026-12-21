@@ -26,7 +26,8 @@ export function holdsTestCredential(text: string): boolean {
 /**
  * Hosts no connection can be opened to, one of each kind: two that `new URL`
  * rejects, and the rest that it accepts and `neon()`, reading the host as a
- * domain or an IPv4 address, still rejects with the whole string in its message.
+ * domain or an IPv4 address, rejects with the whole string in its message (when
+ * called, or since 1.2 at the first query).
  */
 export const HOSTS_WITHOUT_CONNECTION = [
 	{ kind: "a space (new URL rejects)", host: "bad host/db" },

@@ -28,8 +28,9 @@ export const INVALID_DATABASE_SETTINGS =
  * percent-encoded, so every character in them means itself; the host goes in
  * as it is. Throws an {@link InvariantError} with
  * {@link INVALID_DATABASE_SETTINGS}, and no cause, when a setting has no value
- * (empty or unset), a credential cannot be encoded (a lone surrogate) or the
- * result is not a URL.
+ * (empty or unset), a credential cannot be encoded (a lone surrogate), the
+ * result is not a URL or its host is not one a connection can be opened to
+ * (`%zz` or an encoded space in it, an invalid IPv4 address).
  */
 export function connectionString(
 	settings: DatabaseSettings,
@@ -43,9 +44,8 @@ export function connectionString(
 /**
  * The Neon HTTP connection for these settings: how the Worker (`getDb()`) and
  * `scripts/seed.ts` open one. Throws what {@link connectionString} throws, and
- * the same error when `neon()` rejects a string `new URL` accepts (`%zz` or an
- * encoded space in the host, an invalid IPv4 address): `neon()`'s own message
- * is the whole string, so it is replaced, not kept as the cause.
+ * the same error when `neon()` rejects the string: its own message holds the
+ * whole string, so it is replaced, not kept as the cause.
  */
 export function connectDatabase(settings: DatabaseSettings): ReturnType<typeof drizzle> {
 	const url = connectionString(settings);
@@ -64,5 +64,9 @@ function build({ host, username, password }: DatabaseSettings, scheme: string): 
 	} catch {
 		return undefined;
 	}
-	return URL.canParse(url) ? url : undefined;
+	// As `https` too: only a web URL's host is checked as a domain or an IPv4
+	// address. The driver checks it so, but since 1.2 not before the first query,
+	// whose error then holds the password.
+	const asWebUrl = `https${url.slice(scheme.length)}`;
+	return URL.canParse(url) && URL.canParse(asWebUrl) ? url : undefined;
 }

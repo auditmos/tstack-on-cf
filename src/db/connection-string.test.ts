@@ -247,6 +247,29 @@ describe("connectDatabase", () => {
 	});
 });
 
+// neon() 1.2 checks the string only when the first query runs, and its message
+// then holds the password: the host is refused here, whatever the driver does.
+describe("connectionString with a host no connection can be opened to", () => {
+	it.each(HOSTS_WITHOUT_CONNECTION)("throws the fixed InvariantError for $kind", ({ host }) => {
+		const thrown = thrownBy(() =>
+			connectionString({ host, username: TEST_USERNAME, password: TEST_PASSWORD }),
+		);
+
+		expect(thrown).toBeInstanceOf(InvariantError);
+		expect((thrown as InvariantError).message).toBe(INVALID_SETTINGS);
+		expect((thrown as InvariantError).cause).toBeUndefined();
+	});
+
+	it.each(["127.0.0.1:5432/db", "[::1]/db", "my_db.internal/db", "żółw.pl/db"])(
+		"still takes %s",
+		(host) => {
+			expect(connectionString({ host, username: "user", password: "pw" }, "postgresql")).toBe(
+				`postgresql://user:pw@${host}`,
+			);
+		},
+	);
+});
+
 // #51, round 2: a secret never set is `undefined` at runtime, not "".
 describe("connectionString with a setting that has no value", () => {
 	it.each(SETTINGS_WITHOUT_VALUE)("throws the fixed InvariantError for $label", ({ settings }) => {

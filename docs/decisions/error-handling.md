@@ -193,11 +193,13 @@ this repository:
   (`src/db/connection-string.ts`), which builds the string with
   `connectionString`, and so does `scripts/seed.ts`. When a setting has no value (empty, or a
   secret never set, which is `undefined` whatever `Env` says), a credential
-  cannot be encoded (a lone surrogate), the string is not a valid URL or
-  `neon()` rejects it, `connectDatabase` throws an `InvariantError` with one fixed
+  cannot be encoded (a lone surrogate), the string is not a valid URL, its host
+  is not one a web URL may have or `neon()` rejects it, `connectDatabase` throws an `InvariantError` with one fixed
   message that names `DATABASE_HOST`, `DATABASE_USERNAME` and
   `DATABASE_PASSWORD` and holds no value. The library's error is dropped, not
-  kept as `cause`: `neon()`'s message is the whole connection string. A request
+  kept as `cause`: `neon()`'s message holds the whole connection string. Since
+  1.2 the driver checks the string only at the first query, so
+  `connectionString` checks the host itself (2026-12-21). A request
   that needs no database (`/api/health/live`) is unaffected; one that does
   fails through the existing boundaries: `onErrorHandler` and `serverFnErrors`
   log one `unhandled_error` and answer the generic 500, and `checkDatabase`

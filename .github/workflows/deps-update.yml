@@ -17,6 +17,9 @@ concurrency:
 env:
   # Future-proof: opt into Node 24 for JS actions before GH forces it (2026-06-02 default, 2026-09-16 hard cutoff)
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # `prepare` installs the git hooks in the runner too. They are a local safety net
+  # and must not fire on an automated push.
+  SKIP_SIMPLE_GIT_HOOKS: "1"
 
 jobs:
   update:
@@ -33,7 +36,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: lts/*
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install (sanity check current state)
@@ -42,16 +45,13 @@ jobs:
       - name: Update deps
         run: pnpm run deps:update
 
+      # Also regenerates the Worker types, which follow the installed cf version.
       - name: Refresh lockfile
         run: pnpm install --no-frozen-lockfile
 
       # A bump can leave a peer unmet, and pnpm only warns (#40).
       - name: Peer dependencies
         run: pnpm peers check
-
-      # After the bump: the runtime types follow the installed cf version.
-      - name: Generate Worker types
-        run: pnpm run cf-typegen
 
       - name: Lint
         run: pnpm run lint:ci
@@ -83,7 +83,6 @@ jobs:
 
             Validated by this job before opening the PR:
             - `pnpm peers check`
-            - `pnpm cf-typegen`
             - `pnpm lint:ci`
             - `pnpm types`
             - `pnpm test`

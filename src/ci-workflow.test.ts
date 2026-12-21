@@ -1,7 +1,14 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const CI_WORKFLOW = resolve(__dirname, "..", ".github", "workflows", "ci.yml");
+const ROOT = resolve(__dirname, "..");
+const WORKFLOWS = resolve(ROOT, ".github", "workflows");
+const CI_WORKFLOW = resolve(WORKFLOWS, "ci.yml");
+
+const pkg = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8")) as {
+	engines: { node: string };
+	scripts: Record<string, string>;
+};
 
 /** The workflow's single-line `run:` commands, in the order the job runs them. */
 function runCommands(file: string): string[] {
@@ -9,6 +16,13 @@ function runCommands(file: string): string[] {
 		.split("\n")
 		.map((line) => line.match(/^\s*run:\s+(.+?)\s*$/)?.[1])
 		.filter((command): command is string => command !== undefined);
+}
+
+/** Every workflow file whose text matches. */
+function workflowsWith(pattern: RegExp): string[] {
+	return readdirSync(WORKFLOWS).filter((file) =>
+		pattern.test(readFileSync(resolve(WORKFLOWS, file), "utf8")),
+	);
 }
 
 describe("CI workflow", () => {
@@ -30,13 +44,6 @@ describe("CI workflow", () => {
 			.split("\n")
 			.filter((line) => /^\s*run:\s/.test(line));
 		expect(runSteps).toContainEqual(expect.stringMatching(`pnpm run ${script}\\s*$`));
-	});
-
-	it("pins an exact Node version rather than a moving alias", () => {
-		const body = readFileSync(CI_WORKFLOW, "utf8");
-		const declared = body.match(/^\s*node-version:\s*(\S+)/m)?.[1];
-		expect(declared).toBeDefined();
-		expect(declared).toMatch(/^\d+\.\d+\.\d+$/);
 	});
 
 	it("is dispatchable, so a run can be requested for a branch", () => {
@@ -61,24 +68,81 @@ describe("CI workflow", () => {
 	});
 });
 
-// The types are gitignored, so a workflow that skips this step has no `Env` at
-// all and its type check fails. The release job did, on the first push after the
-// types left the repository, while CI passed.
+// A moving alias (`lts/*`) changes the runtime under a green build, and a second
+// literal drifts from the version developers run.
+describe("every workflow that sets up Node", () => {
+	const settingUpNode = workflowsWith(/uses:\s*actions\/setup-node@/);
+
+	it("includes the CI and release jobs", () => {
+		expect(settingUpNode).toEqual(expect.arrayContaining(["ci.yml", "release.yml"]));
+	});
+
+	it.each(settingUpNode)("%s takes the version from .node-version", (file) => {
+		const body = readFileSync(resolve(WORKFLOWS, file), "utf8");
+		const setups = body.match(/uses:\s*actions\/setup-node@/g) ?? [];
+		expect(body.match(/^\s*node-version-file:\s*\.node-version\s*$/gm)).toHaveLength(setups.length);
+		expect(body).not.toMatch(/^\s*node-version:/m);
+	});
+
+	it("gets an exact version that engines.node accepts", () => {
+		const pinned = readFileSync(resolve(ROOT, ".node-version"), "utf8").trim();
+		const minimum = pkg.engines.node.match(/^>=(\d+\.\d+\.\d+)$/)?.[1];
+		expect(pinned).toMatch(/^\d+\.\d+\.\d+$/);
+		expect(minimum).toBeDefined();
+		expect(pinned.localeCompare(minimum ?? "", "en", { numeric: true })).toBeGreaterThanOrEqual(0);
+	});
+});
+
+describe("every workflow that installs dependencies", () => {
+	const installing = workflowsWith(/run:\s*pnpm install\b/);
+
+	it("includes the CI and release jobs", () => {
+		expect(installing).toEqual(expect.arrayContaining(["ci.yml", "release.yml"]));
+	});
+
+	// `prepare` installs the git hooks in the runner too. They are a local safety
+	// net and must not fire on an automated push (a bot branch, a release commit).
+	it.each(installing)("%s turns the git hooks off for the whole run", (file) => {
+		const body = readFileSync(resolve(WORKFLOWS, file), "utf8");
+		const topLevelEnv = body.match(/^env:\n((?:[ \t].*\n|\n)*)/m)?.[1];
+		expect(topLevelEnv).toMatch(/^ {2}SKIP_SIMPLE_GIT_HOOKS: "1"$/m);
+	});
+
+	it.each(installing)("%s lets the install scripts run", (file) => {
+		expect(readFileSync(resolve(WORKFLOWS, file), "utf8")).not.toMatch(/--ignore-scripts/);
+	});
+});
+
+// The types are gitignored, so without an install that generates them a checkout
+// has no `Env` at all and its type check fails. The release job did, on the first
+// push after the types left the repository, while CI passed.
 describe("every workflow that type-checks", () => {
-	const WORKFLOWS = resolve(CI_WORKFLOW, "..");
-	const typeChecking = readdirSync(WORKFLOWS).filter((file) =>
-		runCommands(resolve(WORKFLOWS, file)).includes("pnpm run types"),
-	);
+	const typeChecking = workflowsWith(/run:\s*pnpm run types\s*$/m);
 
 	it("includes the CI and release jobs", () => {
 		expect(typeChecking).toEqual(expect.arrayContaining(["ci.yml", "release.yml"]));
 	});
 
-	it.each(typeChecking)("%s generates the worker types after install and before that", (file) => {
+	it("gets the worker types from an install", () => {
+		expect(pkg.scripts.prepare).toMatch(/\bcf workers types\b/);
+	});
+
+	it.each(typeChecking)("%s installs before that", (file) => {
 		const commands = runCommands(resolve(WORKFLOWS, file));
-		const typegen = commands.indexOf("pnpm run cf-typegen");
-		expect(typegen).toBeGreaterThan(commands.indexOf("pnpm install --frozen-lockfile"));
-		expect(typegen).toBeLessThan(commands.indexOf("pnpm run types"));
+		const install = commands.indexOf("pnpm install --frozen-lockfile");
+		expect(install).toBeGreaterThanOrEqual(0);
+		expect(install).toBeLessThan(commands.indexOf("pnpm run types"));
+	});
+});
+
+describe("release workflow", () => {
+	// The other checks never run the bundler, so only a build stops a release of
+	// code that cannot be deployed.
+	it("builds before it releases", () => {
+		const commands = runCommands(resolve(WORKFLOWS, "release.yml"));
+		const build = commands.indexOf("pnpm run build");
+		expect(build).toBeGreaterThanOrEqual(0);
+		expect(build).toBeLessThan(commands.indexOf("npx semantic-release"));
 	});
 });
 
@@ -94,12 +158,12 @@ describe("bot pull requests get the same checks", () => {
 	] as const;
 
 	it.each(BOT_WORKFLOWS)("%s dispatches CI on %s", (file, branch) => {
-		const body = readFileSync(resolve(__dirname, "..", ".github", "workflows", file), "utf8");
+		const body = readFileSync(resolve(WORKFLOWS, file), "utf8");
 		expect(body).toMatch(new RegExp(`gh workflow run ci\\.yml --ref ${branch}`));
 	});
 
 	it.each(BOT_WORKFLOWS)("%s can write to the actions API", (file) => {
-		const body = readFileSync(resolve(__dirname, "..", ".github", "workflows", file), "utf8");
+		const body = readFileSync(resolve(WORKFLOWS, file), "utf8");
 		expect(body).toMatch(/^\s*actions:\s*write/m);
 	});
 });
@@ -108,7 +172,7 @@ describe("bot pull requests get the same checks", () => {
 // passed every check it ran and still broke the build, because the job never
 // built and never looked at peers.
 describe("weekly deps job", () => {
-	const DEPS_WORKFLOW = resolve(__dirname, "..", ".github", "workflows", "deps-update.yml");
+	const DEPS_WORKFLOW = resolve(WORKFLOWS, "deps-update.yml");
 	const REFRESH = "pnpm install --no-frozen-lockfile";
 
 	it("checks peer dependencies once the bumped lockfile is resolved", () => {
@@ -116,13 +180,12 @@ describe("weekly deps job", () => {
 		expect(commands.indexOf("pnpm peers check")).toBeGreaterThan(commands.indexOf(REFRESH));
 	});
 
-	// The runtime types track the installed cf version, so types generated before
-	// the bump would check the code against the runtime being replaced.
-	it("generates the worker types from the bumped packages before type-checking", () => {
+	// An install generates the worker types, and they track the installed cf
+	// version: checking before this one would check against the old runtime.
+	it("type-checks once the bumped packages are installed", () => {
 		const commands = runCommands(DEPS_WORKFLOW);
-		const typegen = commands.indexOf("pnpm run cf-typegen");
-		expect(typegen).toBeGreaterThan(commands.indexOf(REFRESH));
-		expect(typegen).toBeLessThan(commands.indexOf("pnpm run types"));
+		expect(commands).toContain(REFRESH);
+		expect(commands.indexOf("pnpm run types")).toBeGreaterThan(commands.indexOf(REFRESH));
 	});
 
 	// The build is the step #40 failed, and the only one the job skipped.

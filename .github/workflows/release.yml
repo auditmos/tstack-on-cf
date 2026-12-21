@@ -16,6 +16,9 @@ concurrency:
 env:
   # Future-proof: opt into Node 24 for JS actions before GH forces it (2026-06-02 default, 2026-09-16 hard cutoff)
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # `prepare` installs the git hooks in the runner too. They are a local safety net
+  # and must not fire on an automated push.
+  SKIP_SIMPLE_GIT_HOOKS: "1"
 
 jobs:
   release:
@@ -35,15 +38,11 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: lts/*
+          node-version-file: .node-version
           cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
-      # Generated from cloudflare.config.ts and gitignored, as in ci.yml.
-      - name: Generate Worker types
-        run: pnpm run cf-typegen
 
       - name: Lint
         run: pnpm run lint:ci
@@ -56,6 +55,10 @@ jobs:
 
       - name: Knip
         run: pnpm run knip
+
+      # Never release a tree that does not build, even if every check above passed.
+      - name: Build
+        run: pnpm run build
 
       # Runs semantic-release. Conventional Commits → version bump:
       #   feat:                                            → minor

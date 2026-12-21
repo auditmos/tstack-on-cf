@@ -7,7 +7,7 @@
 		"node": ">=24.18.0"
 	},
 	"scripts": {
-		"prepare": "simple-git-hooks",
+		"prepare": "simple-git-hooks && cf workers types",
 		"init-project": "tsx scripts/init-project.ts",
 		"dev": "vite dev --port 3000",
 		"build": "vite build --mode dev",

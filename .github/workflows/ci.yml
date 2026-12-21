@@ -21,6 +21,9 @@ concurrency:
 env:
   # Future-proof: opt into Node 24 for JS actions before GH forces it (2026-06-02 default, 2026-09-16 hard cutoff)
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # `prepare` installs the git hooks in the runner too. They are a local safety net
+  # and must not fire on an automated push.
+  SKIP_SIMPLE_GIT_HOOKS: "1"
 
 jobs:
   verify:
@@ -37,11 +40,12 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          # Pinned, not `lts/*` — a moving alias silently changes the runtime
-          # under a green build. Bump deliberately.
-          node-version: 24.18.0
+          # An exact version, not `lts/*` — a moving alias silently changes the
+          # runtime under a green build. Bump deliberately.
+          node-version-file: .node-version
           cache: pnpm
 
+      # `prepare` also generates the gitignored Worker types the type check needs.
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
@@ -49,11 +53,6 @@ jobs:
       # peer installs cleanly and only surfaces as a broken build (#40).
       - name: Peer dependencies
         run: pnpm peers check
-
-      # `Env` and the runtime types are generated from cloudflare.config.ts and
-      # gitignored, so a checkout has none until this runs — and none to go stale.
-      - name: Generate Worker types
-        run: pnpm run cf-typegen
 
       - name: Lint
         run: pnpm run lint:ci

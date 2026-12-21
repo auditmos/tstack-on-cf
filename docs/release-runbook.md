@@ -79,8 +79,8 @@ log's redaction list or one of the three `.dev.vars*.example` files disagrees.
 The values live in one gitignored file per environment: `.dev.vars`,
 `.dev.vars.staging` and `.dev.vars.production`. The `db:*` scripts connect with
 them, from your machine, and an environment's first deploy uploads its file.
-`pnpm check:secrets` names every secret that is missing or empty in them, and
-every key that is not a declared secret. It never prints a value.
+`pnpm dev` and every build name each secret that is missing or empty in the file
+they use, and every key that is not a declared secret. They never print a value.
 
 **`cf deploy` refuses to ship when a declared secret was never set on the
 Worker, and names the ones that are missing.** That check is the safety net this
@@ -90,22 +90,26 @@ database. With it, the release stops before it starts.
 
 **A Worker's first deploy has to bring its secrets with it.** There is no Worker
 to set them on yet, so the check above stops the ordinary deploy script. Migrate
-the environment's database as in [The sequence](#the-sequence), then run the one
+the environment's database as in [The sequence](#the-sequence), then run the pair
 for the environment you are creating:
 
 ```bash
-pnpm run first-deploy:dev
-pnpm run first-deploy:staging
-pnpm run first-deploy:production
+pnpm build
+pnpm deploy:dev --secrets-file .dev.vars
+
+pnpm build:staging
+pnpm deploy:staging --secrets-file .dev.vars.staging
+
+pnpm build:production
+pnpm deploy:production --secrets-file .dev.vars.production
 ```
 
-It runs `check:secrets` on that environment's file, builds, and deploys with
-`--secrets-file`. The check matters here because `cf` only looks for a name: it
-uploads an empty secret as an empty string, and any other key as one more secret.
-**A file made before the move to `cf` still has `CLOUDFLARE_ENV=dev` in it**, which
-would make staging report itself as dev; the check stops on it, so delete that
-line. A literal `$` in a value is written `\$`: the check cannot tell a `$NAME`
-that `cf` will expand from one that belongs to the value.
+**Stop if the build names a secret or a key**, and fix the file before you deploy.
+`cf` fails when a declared secret is missing from it, but uploads an empty one as an
+empty string, and any other key as one more secret. A file made before the move to
+`cf` still has `CLOUDFLARE_ENV=dev` in it, which would make staging report itself as
+dev: delete that line. A literal `$` in a value is written `\$`, or `cf` expands the
+`$NAME`.
 
 Running it again later replaces the Worker's secrets with the file's.
 
@@ -115,7 +119,7 @@ change one, name the Worker; the command asks for the value and leaves the other
 alone:
 
 ```bash
-pnpm exec cf workers secrets update DATABASE_PASSWORD --worker tanstack-start-app-staging --type secret_text
+pnpm exec cf workers secrets update DATABASE_PASSWORD --worker <project>-staging --type secret_text
 ```
 
 Change it in that environment's `.dev.vars` file too, or the next migration
@@ -124,7 +128,7 @@ connects with the old value.
 ## The sequence
 
 Every environment follows the same four steps in the same order; only its first
-deploy uses `first-deploy:*` for steps 2 and 3. Nothing here is optional, and
+deploy adds `--secrets-file` to step 3. Nothing here is optional, and
 step 4 is not "it deployed without an error".
 
 1. **Migrate** — apply pending schema changes and confirm they landed.
@@ -138,35 +142,32 @@ step 4 is not "it deployed without an error".
 ```bash
 pnpm db:generate:dev          # only after changing a table definition
 pnpm db:migrate:dev
-pnpm run build                # optional: inspect the bundle before shipping
-pnpm run deploy               # builds, then deploys
+pnpm build                    # optional: inspect the bundle before shipping
+pnpm deploy:dev               # builds, then deploys
 ```
 
 Then verify:
 
 ```bash
-curl -sS https://tanstack-start-app.<your-subdomain>.workers.dev/api/health/ready
+curl -sS https://<project>-dev.<your-subdomain>.workers.dev/api/health/ready
 ```
 
-> **`pnpm run deploy`, not `pnpm deploy`.** `deploy` is one of pnpm's own
-> commands — it deploys a workspace package to a directory — and pnpm's command
-> wins over the script of the same name. `pnpm deploy` will not release
-> anything. The `:staging` and `:production` variants have no such collision,
-> but `pnpm run` in front of them costs nothing and reads consistently.
+> **`pnpm deploy:dev`, not `pnpm deploy`.** `deploy` is one of pnpm's own
+> commands: it copies a workspace package to a directory and releases nothing.
 
 ### staging
 
 ```bash
 pnpm db:generate:staging      # only after changing a table definition
 pnpm db:migrate:staging
-pnpm run build:staging
-pnpm run deploy:staging
+pnpm build:staging
+pnpm deploy:staging
 ```
 
 Then verify:
 
 ```bash
-curl -sS https://tanstack-start-app-staging.<your-subdomain>.workers.dev/api/health/ready
+curl -sS https://<project>-staging.<your-subdomain>.workers.dev/api/health/ready
 ```
 
 Staging keeps `workersDev` and `previewUrls` enabled precisely so a change can
@@ -177,8 +178,8 @@ be looked at here before it is promoted.
 ```bash
 pnpm db:generate:production   # only after changing a table definition
 pnpm db:migrate:production
-pnpm run build:production
-pnpm run deploy:production
+pnpm build:production
+pnpm deploy:production
 ```
 
 Then verify against your custom domain.
@@ -201,15 +202,16 @@ curl -sS https://<host>/api/health/ready
 {
   "status": "ok",
   "env": "staging",
-  "service": "tstack-on-cf",
+  "service": "<project>",
   "time": "2026-08-08T05:00:00.000Z",
   "database": "connected"
 }
 ```
 
 - `env` is the build's own idea of which environment it is. If it disagrees with
-  the host you called, you deployed the wrong bundle — the most likely cause is
-  a `deploy:*` run without its matching `build:*`.
+  the host you called, the first deploy uploaded a secrets file with a
+  `CLOUDFLARE_ENV` line in it. A build made for another environment is not the
+  cause: `cf` refuses to deploy one.
 - `database` proves the secrets reached the Worker and the connection works. A
   `degraded` status with `disconnected` returns HTTP 503 and means the Worker is
   running but its credentials or database are not.
@@ -218,8 +220,8 @@ curl -sS https://<host>/api/health/ready
 Then confirm what Cloudflare thinks is live, and watch real traffic:
 
 ```bash
-pnpm exec cf workers deployments list --worker tanstack-start-app-staging --per-page 1
-pnpm exec cf observability tail --worker tanstack-start-app-staging
+pnpm exec cf workers deployments list --worker <project>-staging --per-page 1
+pnpm exec cf observability tail --worker <project>-staging
 ```
 
 Leave the tail running through the first minutes of production traffic.
@@ -233,8 +235,8 @@ recovery available and it needs no build. `cf` has no `rollback` command: list
 the versions, then give the one you want all of the traffic.
 
 ```bash
-pnpm exec cf workers versions list --worker tanstack-start-app-production
-pnpm exec cf workers deployments create --worker tanstack-start-app-production --body '{
+pnpm exec cf workers versions list --worker <project>-production
+pnpm exec cf workers deployments create --worker <project>-production --body '{
   "strategy": "percentage",
   "versions": [{ "version_id": "<version-id>", "percentage": 100 }],
   "annotations": { "workers/message": "why you are rolling back" }
@@ -263,10 +265,10 @@ the version without releasing it, then split traffic between it and the version
 already live.
 
 ```bash
-pnpm run build:production
+pnpm build:production
 pnpm exec cf workers versions create --prebuilt --mode production  # uploads; releases nothing
-pnpm exec cf workers versions list --worker tanstack-start-app-production   # note the new version id
-pnpm exec cf workers deployments create --worker tanstack-start-app-production --strategy percentage \
+pnpm exec cf workers versions list --worker <project>-production   # note the new version id
+pnpm exec cf workers deployments create --worker <project>-production --strategy percentage \
   --versions '[{"version_id":"<new-id>","percentage":10},{"version_id":"<current-id>","percentage":90}]'
 ```
 
@@ -274,7 +276,7 @@ Watch `/api/health/ready` and the tail, then either complete the rollout or
 abandon it, by giving one version everything:
 
 ```bash
-pnpm exec cf workers deployments create --worker tanstack-start-app-production --strategy percentage \
+pnpm exec cf workers deployments create --worker <project>-production --strategy percentage \
   --versions '[{"version_id":"<new-or-current-id>","percentage":100}]'
 ```
 
@@ -298,9 +300,9 @@ reachability already applied, together with the mode they came from.
 
 | Environment | `--mode` | Worker |
 | ----------- | -------- | ------ |
-| dev | `dev` | `tanstack-start-app` |
-| staging | `staging` | `tanstack-start-app-staging` |
-| production | `production` | `tanstack-start-app-production` |
+| dev | `dev` | `<project>-dev` |
+| staging | `staging` | `<project>-staging` |
+| production | `production` | `<project>-production` |
 
 Two mistakes that used to ship the wrong Worker now stop instead:
 

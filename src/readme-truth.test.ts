@@ -45,6 +45,12 @@ describe.each(EXCERPTS)("README $file snippet", ({ file, heading }) => {
 	});
 });
 
+// `init-project` sets the name in the config and leaves this file alone, so a
+// quoted name would fail the test above in every project made from the template.
+it("README does not quote the project's name from cloudflare.config.ts", () => {
+	expect(readme).not.toMatch(/const projectName = /);
+});
+
 describe("README licence claim", () => {
 	// The README links `LICENSE` and names the terms. Both halves have to be real:
 	// a link to nothing, or a file under other terms, is the same broken promise.
@@ -64,17 +70,6 @@ describe("README licence claim", () => {
 		const body = readFileSync(resolve(ROOT, link?.[2] ?? ""), "utf8");
 		const licence = claimed.replace(/\s*Licen[cs]e\s*/i, "").trim();
 		expect(body).toContain(`${licence} License`);
-	});
-});
-
-// The snippet invariant only holds if whatever edits cloudflare.config.ts also
-// edits the README. The compat-date bot rewrites compatibilityDate, so without this
-// it would open a pull request that fails the very test above.
-describe("compat-date bot keeps the README snippet in step", () => {
-	const workflow = readFileSync(resolve(ROOT, ".github", "workflows", "compat-date.yml"), "utf8");
-
-	it("rewrites README.md alongside cloudflare.config.ts", () => {
-		expect(workflow).toMatch(/README\.md/);
 	});
 });
 

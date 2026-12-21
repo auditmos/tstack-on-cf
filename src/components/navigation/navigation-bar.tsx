@@ -30,7 +30,7 @@ const navigationItems: NavigationItem[] = [
 	},
 	{
 		label: "GitHub",
-		href: "https://github.com/backpine/tanstack-start-on-cloudflare",
+		href: "https://github.com/auditmos/tstack-on-cf",
 		isExternal: true,
 	},
 ];

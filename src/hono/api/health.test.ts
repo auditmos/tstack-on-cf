@@ -3,7 +3,7 @@ import * as setup from "@/db/setup";
 import { apiHono } from "@/hono/api";
 
 describe("GET /api/health/ready", () => {
-	it("returns env directly from CLOUDFLARE_ENV (no 'unknown' fallback)", async () => {
+	it("names the environment and the service its bindings hold", async () => {
 		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 		try {
 			const res = await apiHono.request(
@@ -11,13 +11,13 @@ describe("GET /api/health/ready", () => {
 				{},
 				{
 					CLOUDFLARE_ENV: "test-env",
+					SERVICE_NAME: "my-app",
 					DATABASE_HOST: "",
 					DATABASE_USERNAME: "",
 					DATABASE_PASSWORD: "",
 				},
 			);
-			const body = (await res.json()) as { env: string };
-			expect(body.env).toBe("test-env");
+			expect(await res.json()).toMatchObject({ env: "test-env", service: "my-app" });
 		} finally {
 			errorSpy.mockRestore();
 		}

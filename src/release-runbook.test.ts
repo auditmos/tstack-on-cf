@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { SECRET_NAMES } from "@/core/unhandled-error";
 import config from "../cloudflare.config";
+import { ENVIRONMENTS, secretsFile } from "../scripts/secret-files";
 
 const ROOT = resolve(__dirname, "..");
 const RUNBOOK = "docs/release-runbook.md";
@@ -14,8 +15,7 @@ function read(file: string): string {
 function releasableEnvironments(): string[] {
 	const pkg = JSON.parse(read("package.json")) as { scripts?: Record<string, string> };
 	return Object.keys(pkg.scripts ?? {})
-		.map((name) => /^deploy(?::(.+))?$/.exec(name)?.[1] ?? (name === "deploy" ? "dev" : null))
-		.filter((env): env is string => env !== null)
+		.flatMap((name) => /^deploy:(.+)$/.exec(name)?.[1] ?? [])
 		.sort();
 }
 
@@ -111,10 +111,13 @@ describe("deploy-time secret validation", () => {
 		expect(runbook).toMatch(/bindings\.secret\(\)/);
 	});
 
-	// `cf` lets an empty secret through, so an environment's first deploy goes
-	// through the script that checks the file it uploads.
-	it.each(["dev", "staging", "production"])("starts %s with the checked first deploy", (env) => {
-		expect(fencedBlocks(runbook)).toContain(`pnpm run first-deploy:${env}`);
+	// `cf` lets an empty secret through, and only the build names it, so the
+	// first deploy of an environment is a build to read and then the upload.
+	it.each(ENVIRONMENTS)("builds %s before the deploy that uploads its secrets", (env) => {
+		const build = env === "dev" ? "build" : `build:${env}`;
+		expect(fencedBlocks(runbook)).toContain(
+			`pnpm ${build}\npnpm deploy:${env} --secrets-file ${secretsFile(env)}\n`,
+		);
 	});
 
 	it.each(SECRET_NAMES)("names %s", (secret) => {
@@ -149,12 +152,13 @@ describe("every pnpm command the runbook prints is real", () => {
 	});
 });
 
-// `cf` names a Worker in full where Wrangler derived it from `--env`, so a
-// renamed Worker leaves these commands pointing at one that does not exist.
+// The docs write `<project>` for the name `init-project` sets, so they hold in
+// every project made from this template. What follows it is the config's to decide.
 describe("every Worker the docs name is one the config deploys", () => {
-	const names = ["dev", "staging", "production"].map(
-		(mode) => config({ mode, isPreview: false }).worker.name,
-	);
+	const names = ENVIRONMENTS.map((mode) => {
+		const { name, env } = config({ mode, isPreview: false }).worker;
+		return name.replace(env.SERVICE_NAME.value, "<project>");
+	});
 
 	it.each([RUNBOOK, "README.md"])("in %s", (file) => {
 		const named = [...read(file).matchAll(/--worker (\S+)/g)].map((m) => m[1]);

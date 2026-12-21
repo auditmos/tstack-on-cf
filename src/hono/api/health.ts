@@ -16,7 +16,7 @@ healthEndpoint.get("/ready", async (c) => {
 	const response: ReadinessResponse = {
 		status: database === "connected" ? "ok" : "degraded",
 		env: c.env.CLOUDFLARE_ENV,
-		service: "tstack-on-cf",
+		service: c.env.SERVICE_NAME,
 		time: new Date().toISOString(),
 		database,
 	};

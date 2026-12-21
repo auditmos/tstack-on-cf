@@ -49,19 +49,18 @@ triggers: [triggers.fetch({ pattern: "app.example.com/*", zone: "example.com" })
 - Declare every secret in `secrets` in the config, and add its name to the three `.dev.vars*.example` files and `SECRET_NAMES`; tests check all of them. Never put one in `bindings.text()`: that is committed, and readable in the dashboard
 - One file per environment: `.dev.vars`, `.dev.vars.staging`, `.dev.vars.production`. They are never merged, so each lists every secret. The `db:*` scripts read the same files; never add a second one for them
 - The examples hold no value: a placeholder would pass the check and be deployed
-- Never read a real `.dev.vars*` file. `pnpm check:secrets` names what is missing, empty or undeclared; ask the user to run it
-- `cf deploy` stops when a declared secret was never set on the Worker, but uploads an empty one from `--secrets-file` as an empty string. So an environment's first deploy goes through `first-deploy:<env>`, which runs the check first; never call `cf deploy --secrets-file` by hand
+- Never read a real `.dev.vars*` file. `pnpm dev` and every build name what is missing, empty or undeclared in it, never a value
+- First deploy of an environment: `pnpm deploy:<env> --secrets-file <its file>`. It fails when a declared secret is missing from the file, but uploads an empty one as an empty string, so build first and stop if the build names one. A later deploy without the flag keeps the secrets already set
 - Set a new secret on every deployed Worker before deploying the code that declares it: `cf workers secrets update <NAME> --worker <worker> --type secret_text`, the value typed at the prompt, never as `--text`
 
 ## Deploy Script Pattern
 
 ```jsonc
 "build:staging": "vite build --mode staging",
-"deploy:staging": "pnpm run build:staging && cf deploy --prebuilt --mode staging",
-"first-deploy:staging": "pnpm run check:secrets staging && pnpm run build:staging && cf deploy --prebuilt --mode staging --secrets-file .dev.vars.staging"
+"deploy:staging": "pnpm run build:staging && cf deploy --prebuilt --mode staging"
 ```
 
-Check a release without credentials or an upload by adding `--dry-run` to the `cf deploy`.
+Arguments go to `cf deploy`: `pnpm deploy:staging --dry-run` checks a release without credentials or an upload. Every deploy script names its environment, because `pnpm deploy` alone is pnpm's own command.
 
 ## Debugging "Too Many Redirects"
 

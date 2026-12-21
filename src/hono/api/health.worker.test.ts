@@ -1,6 +1,7 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { vi } from "vitest";
 import { apiHono } from "@/hono/api";
+import config from "../../../cloudflare.config";
 
 /**
  * The sibling `health.test.ts` hands the handler an env object it invented, so
@@ -11,6 +12,9 @@ import { apiHono } from "@/hono/api";
 describe("environment bindings in the Workers runtime", () => {
 	it("binds the vars declared in cloudflare.config.ts", () => {
 		expect(env.CLOUDFLARE_ENV).toBe("dev");
+		expect(env.SERVICE_NAME).toBe(
+			config({ mode: "dev", isPreview: false }).worker.env.SERVICE_NAME.value,
+		);
 	});
 
 	it.each(["DATABASE_HOST", "DATABASE_USERNAME", "DATABASE_PASSWORD"] as const)(

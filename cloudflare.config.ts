@@ -1,9 +1,12 @@
 import { bindings, defineConfig } from "cf/config";
 
+/** Set by `pnpm run init-project`, which looks for this exact line. */
+const projectName = "tstack-on-cf";
+
 // Source of truth for the Worker's secret names. Drives the generated `Env`,
 // and makes `cf deploy` fail with a named list when one was never set.
 // `SECRET_NAMES` in src/core/unhandled-error.ts and each `.dev.vars*.example`
-// must list the same names; `pnpm check:secrets` checks the filled-in files.
+// must list the same names. `pnpm dev` and every build check the filled-in file.
 const secrets = {
 	DATABASE_HOST: bindings.secret(),
 	DATABASE_USERNAME: bindings.secret(),
@@ -45,17 +48,21 @@ export default defineConfig(({ mode }) => {
 			return {
 				worker: {
 					...shared,
-					name: "tanstack-start-app",
+					name: `${projectName}-dev`,
 					workersDev: true,
 					previewUrls: true,
-					env: { CLOUDFLARE_ENV: bindings.text("dev"), ...secrets },
+					env: {
+						...secrets,
+						CLOUDFLARE_ENV: bindings.text("dev"),
+						SERVICE_NAME: bindings.text<string>(projectName),
+					},
 				},
 			};
 		case "staging":
 			return {
 				worker: {
 					...shared,
-					name: "tanstack-start-app-staging",
+					name: `${projectName}-staging`,
 					// Reachable at the workers.dev subdomain, with preview URLs on, so a
 					// change can be looked at before it is promoted.
 					workersDev: true,
@@ -64,14 +71,18 @@ export default defineConfig(({ mode }) => {
 					// provisions the DNS record and the certificate for you. See
 					// .claude/rules/cloudflare-deployment.md.
 					// domains: ["staging.example.com"],
-					env: { CLOUDFLARE_ENV: bindings.text("staging"), ...secrets },
+					env: {
+						...secrets,
+						CLOUDFLARE_ENV: bindings.text("staging"),
+						SERVICE_NAME: bindings.text<string>(projectName),
+					},
 				},
 			};
 		case "production":
 			return {
 				worker: {
 					...shared,
-					name: "tanstack-start-app-production",
+					name: `${projectName}-production`,
 					// Off, on purpose: the demo API is public unauthenticated CRUD, and a
 					// workers.dev URL is guessable. Production is therefore NOT reachable
 					// until you fill in the custom domain below — that is the forcing
@@ -80,7 +91,11 @@ export default defineConfig(({ mode }) => {
 					workersDev: false,
 					previewUrls: false,
 					// domains: ["app.example.com"],
-					env: { CLOUDFLARE_ENV: bindings.text("production"), ...secrets },
+					env: {
+						...secrets,
+						CLOUDFLARE_ENV: bindings.text("production"),
+						SERVICE_NAME: bindings.text<string>(projectName),
+					},
 				},
 			};
 		default:

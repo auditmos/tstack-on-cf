@@ -12,9 +12,9 @@ Use it as the starting point for your next project — clone it, rename it, wire
 
 1. Click **Use this template** on GitHub (or `gh repo create --template`).
 2. `pnpm install`.
-3. `pnpm run init-project` — prompts for a kebab-case project name, renames the project in `package.json`, `cloudflare.config.ts`, this README and the release runbook, and creates `.env` and each environment's secrets file (`.dev.vars`, `.dev.vars.staging`, `.dev.vars.production`) from its `.example`. Idempotent — re-runnable, never overwrites filled-in files. The script's "Next steps" output lists every field that still needs a value.
+3. `pnpm run init-project` — prompts for a kebab-case project name, sets it in `package.json` and `cloudflare.config.ts`, and creates `.env` and each environment's secrets file (`.dev.vars`, `.dev.vars.staging`, `.dev.vars.production`) from its `.example`. Idempotent — re-runnable, never overwrites filled-in files. The script's "Next steps" output lists every field that still needs a value.
 4. Provision a Neon database and fill `DATABASE_HOST/USERNAME/PASSWORD` in `.dev.vars` (and the staging / production variants when you deploy them).
-5. Run `pnpm cf-typegen && pnpm db:migrate:dev && pnpm dev`.
+5. Run `pnpm db:migrate:dev && pnpm dev`.
 6. Model your own domain, then remove the two demos: [Remove these on project start](#remove-these-on-project-start) names every file to delete or edit.
 
 See [Quick Start](#quick-start) below for the dev-loop commands.
@@ -72,14 +72,11 @@ Run `pnpm build`, `pnpm types`, `pnpm test` and `pnpm knip`, which names whateve
 ## Quick Start
 
 ```bash
-# Install dependencies
+# Install dependencies, and generate Env and the runtime types
 pnpm install
 
 # Copy env template and fill in your Neon credentials
 cp .dev.vars.example .dev.vars
-
-# Generate Cloudflare Env types
-pnpm cf-typegen
 
 # Run migrations against your dev database
 pnpm db:migrate:dev
@@ -97,14 +94,10 @@ The app runs on http://localhost:3000. API endpoints are served under `/api/*`.
 | `pnpm dev` | Dev server on port 3000 (Vite + Cloudflare plugin) |
 | `pnpm build` | Optimised build of the `dev` Worker |
 | `pnpm budget` | Check per-route Brotli limits after a build |
-| `pnpm serve` | Preview the last build locally |
+| `pnpm preview` | Preview the last build locally |
 | `pnpm build:{staging,production}` | Build for a specific env (`--mode staging` / `--mode production` picks the Worker in `cloudflare.config.ts`) |
-| `pnpm run deploy` | Build and deploy to the default (`dev`) Cloudflare Workers config — needs `pnpm run`, as bare `deploy` is pnpm's own workspace command |
-| `pnpm deploy:staging` | Build the staging Worker and deploy that build with `cf` |
-| `pnpm deploy:production` | Build the production Worker and deploy that build with `cf` |
-| `pnpm check:secrets` | Check that every environment's secrets file is complete, or only the ones named: `pnpm check:secrets staging`. Prints names, never values |
-| `pnpm first-deploy:{dev,staging,production}` | Check the secrets file, build, and deploy with the secrets in it. For an environment that was never deployed |
-| `pnpm cf-typegen` | Generate `Env` and the runtime types from `cloudflare.config.ts` (gitignored — run it once per checkout) |
+| `pnpm deploy:{dev,staging,production}` | Build that environment's Worker and deploy the build with `cf` |
+| `pnpm cf-typegen` | Regenerate `Env` and the runtime types after changing `cloudflare.config.ts` (gitignored; `pnpm install` generates them too) |
 | `pnpm test` / `pnpm test:watch` / `pnpm test:coverage` | Vitest |
 | `pnpm types` | `tsc --noEmit` type-check |
 | `pnpm lint` / `pnpm lint:fix` | Biome check / auto-fix |
@@ -196,6 +189,7 @@ Path alias `@/*` resolves to `src/*`.
 ```ts
 import { bindings, defineConfig } from "cf/config";
 
+// …projectName, which `pnpm run init-project` sets
 const secrets = {
 	DATABASE_HOST: bindings.secret(),
 	DATABASE_USERNAME: bindings.secret(),
@@ -216,10 +210,14 @@ export default defineConfig(({ mode }) => {
 			return {
 				worker: {
 					...shared,
-					name: "tanstack-start-app",
+					name: `${projectName}-dev`,
 					workersDev: true,
 					previewUrls: true,
-					env: { CLOUDFLARE_ENV: bindings.text("dev"), ...secrets },
+					env: {
+						...secrets,
+						CLOUDFLARE_ENV: bindings.text("dev"),
+						SERVICE_NAME: bindings.text<string>(projectName),
+					},
 				},
 			};
 		// …"staging" and "production" return their own Worker the same way
@@ -308,9 +306,9 @@ One file per environment, never committed. The Worker and the `db:*` scripts rea
 
 | File | Used by |
 | ---- | ------- |
-| `.dev.vars` | `pnpm dev`, `db:*:dev`, `first-deploy:dev` |
-| `.dev.vars.staging` | `db:*:staging`, `first-deploy:staging` |
-| `.dev.vars.production` | `db:*:production`, `first-deploy:production` |
+| `.dev.vars` | `pnpm dev`, `db:*:dev`, dev's first deploy |
+| `.dev.vars.staging` | `db:*:staging`, staging's first deploy |
+| `.dev.vars.production` | `db:*:production`, production's first deploy |
 
 ```bash
 # .dev.vars
@@ -319,21 +317,23 @@ DATABASE_USERNAME="neondb_owner"
 DATABASE_PASSWORD="npg_xxx"
 ```
 
-Each file lists every secret, because they are never merged. `pnpm check:secrets` names what is missing, empty or not declared in `cloudflare.config.ts`, and never prints a value. `pnpm dev` and every build give the same report as a warning.
+Each file lists every secret, because they are never merged. `pnpm dev` and every build name the secrets that are missing or empty and the keys `cloudflare.config.ts` does not declare, never a value.
 
-An environment's first deploy uploads its file, and stops before the build if the check fails:
+An environment's first deploy uploads its file:
 
 ```bash
-pnpm first-deploy:staging
+pnpm deploy:staging --secrets-file .dev.vars.staging
 ```
+
+It fails when a declared secret is missing from the file, but uploads an empty one as an empty string. So run `pnpm build:staging` before it, and fill in whatever the build names.
 
 After that, `pnpm deploy:staging` keeps what is set, and stops when a secret declared since was never set on the Worker. A single secret is changed by name, and in the file too, because the `db:*` scripts read it there:
 
 ```bash
-pnpm exec cf workers secrets update DATABASE_PASSWORD --worker tanstack-start-app-staging --type secret_text
+pnpm exec cf workers secrets update DATABASE_PASSWORD --worker <project>-staging --type secret_text
 ```
 
-> **`pnpm serve` uses the secrets of the build it previews.** After `pnpm build:production` or a production deploy, that is `.dev.vars.production`, so the local preview reads and writes the production database. Run `pnpm build` first to preview against dev.
+> **`pnpm preview` uses the secrets of the build it previews.** After `pnpm build:production` or a production deploy, that is `.dev.vars.production`, so the local preview reads and writes the production database. Run `pnpm build` first to preview against dev.
 
 Never write `DATABASE_*` values into `cloudflare.config.ts` — it declares their names, with `bindings.secret()`.
 

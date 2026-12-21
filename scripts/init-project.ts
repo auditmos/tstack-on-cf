@@ -3,8 +3,7 @@
  * One-shot project bootstrap. Idempotent — safe to re-run.
  *
  * 1. Prompt once for kebab-case project name.
- * 2. Rename the project in package.json, cloudflare.config.ts and the docs that
- *    quote it (skip if already renamed).
+ * 2. Set the name in package.json and cloudflare.config.ts (skip if already set).
  * 3. Warn if cloudflare.config.ts has no Worker for a deployed mode.
  * 4. Create cf's .env and each environment's secrets file from its *.example (skip if exists).
  * 5. Print a next-steps checklist.
@@ -18,19 +17,14 @@ import cloudflareConfig from "../cloudflare.config";
 import { ENVIRONMENTS, secretsFile } from "./secret-files";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const ORIGINAL_WORKER_NAME = "tanstack-start-app";
 
-type RenameTarget =
-	| { file: string; mode: "package-name" }
-	| { file: string; mode: "all-occurrences"; needle: string };
+type RenameTarget = { file: string; mode: "package-name" | "project-name-constant" };
 type RenameResult = "renamed" | "skipped" | "missing";
 type FanoutResult = "copied" | "skipped" | "no-template";
 
 const RENAME_TARGETS: RenameTarget[] = [
 	{ file: "package.json", mode: "package-name" },
-	{ file: "cloudflare.config.ts", mode: "all-occurrences", needle: ORIGINAL_WORKER_NAME },
-	{ file: "README.md", mode: "all-occurrences", needle: ORIGINAL_WORKER_NAME },
-	{ file: "docs/release-runbook.md", mode: "all-occurrences", needle: ORIGINAL_WORKER_NAME },
+	{ file: "cloudflare.config.ts", mode: "project-name-constant" },
 ];
 
 /** The gitignored files a checkout needs, each copied from its `<file>.example`. */
@@ -41,7 +35,7 @@ const DEPLOYED_MODES = ["staging", "production"];
 const NEXT_STEPS = [
 	"Fill DB credentials in .dev.vars{,.staging,.production}",
 	"  Get from https://console.neon.tech (DATABASE_HOST/USERNAME/PASSWORD).",
-	"  Check them with: pnpm check:secrets",
+	"  pnpm dev and every build name the ones still empty.",
 	"(optional) Set CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN in .env",
 	"  or run `pnpm exec cf auth login` instead.",
 	"Run migrations: pnpm run db:generate:dev && pnpm run db:migrate:dev",
@@ -76,30 +70,26 @@ function renamePackageJson(file: string, name: string): "renamed" | "skipped" {
 	return "renamed";
 }
 
-function renameAllOccurrences(file: string, name: string, needle: string): "renamed" | "skipped" {
+/**
+ * Sets the one constant every Worker name is built from. Replacing the old name wherever it
+ * occurs would also hit a new name that contains it, again on every run.
+ */
+function renameConstant(file: string, name: string): RenameResult {
 	const content = fs.readFileSync(file, "utf-8");
-	const replaced = content.replaceAll(needle, name);
+	const declaration = /^const projectName = ".*";$/m;
+	if (!declaration.test(content)) return "missing";
+	const replaced = content.replace(declaration, `const projectName = "${name}";`);
 	if (replaced === content) return "skipped";
 	fs.writeFileSync(file, replaced, "utf-8");
 	return "renamed";
 }
 
-function applyRename(target: RenameTarget, name: string, root: string): RenameResult {
-	const file = path.join(root, target.file);
+function applyRename(target: RenameTarget, name: string): RenameResult {
+	const file = path.join(ROOT, target.file);
 	if (!fs.existsSync(file)) return "missing";
-	if (target.mode === "package-name") return renamePackageJson(file, name);
-	return renameAllOccurrences(file, name, target.needle);
-}
-
-/** Rewrites every reference to the template's name, reporting per file. */
-export function renameProject(
-	name: string,
-	root: string = ROOT,
-): { file: string; result: RenameResult }[] {
-	return RENAME_TARGETS.map((target) => ({
-		file: target.file,
-		result: applyRename(target, name, root),
-	}));
+	return target.mode === "package-name"
+		? renamePackageJson(file, name)
+		: renameConstant(file, name);
 }
 
 /** Modes for which cloudflare.config.ts throws instead of naming a Worker. */
@@ -140,8 +130,9 @@ function symbolFor(result: RenameResult | FanoutResult): string {
 
 function stepRename(name: string): void {
 	console.log("[1/4] Rename project references");
-	for (const { file, result } of renameProject(name)) {
-		console.log(`      ${symbolFor(result)} ${file} (${result})`);
+	for (const target of RENAME_TARGETS) {
+		const result = applyRename(target, name);
+		console.log(`      ${symbolFor(result)} ${target.file} (${result})`);
 	}
 }
 

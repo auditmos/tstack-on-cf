@@ -38,9 +38,9 @@ describe("cloudflare.config.ts", () => {
 		expect(observability.traces.enabled).toBe(true);
 	});
 
-	it("gives every mode its own Worker name", () => {
-		const names = MODES.map((mode) => workerFor(mode).name);
-		expect(new Set(names).size).toBe(MODES.length);
+	it.each(MODES)("names the %s Worker after the project and the mode", (mode) => {
+		const { name, env } = workerFor(mode);
+		expect(name).toBe(`${env.SERVICE_NAME.value}-${mode}`);
 	});
 
 	it.each(MODES)("tells the %s Worker which environment it is", (mode) => {
@@ -111,12 +111,22 @@ describe("Wrangler configuration", () => {
 });
 
 describe("package.json deploy scripts", () => {
-	const { scripts } = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8")) as {
+	const { name, scripts } = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8")) as {
+		name: string;
 		scripts: Record<string, string>;
 	};
 
+	it("belong to a package named like its Workers", () => {
+		expect(workerFor("dev").env.SERVICE_NAME.value).toBe(name);
+	});
+
+	// `pnpm deploy` is pnpm's own command and wins over a script of that name.
+	it("never include a bare deploy", () => {
+		expect(scripts).not.toHaveProperty("deploy");
+	});
+
 	const SCRIPTS = [
-		{ build: "build", deploy: "deploy", mode: "dev" },
+		{ build: "build", deploy: "deploy:dev", mode: "dev" },
 		{ build: "build:staging", deploy: "deploy:staging", mode: "staging" },
 		{ build: "build:production", deploy: "deploy:production", mode: "production" },
 	];

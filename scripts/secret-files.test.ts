@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseEnv } from "node:util";
 import cloudflareConfig from "../cloudflare.config";
-import { checkSecretsFile, ENVIRONMENTS, secretsFile } from "./secret-files";
+import { ENVIRONMENTS, secretsFile } from "./secret-files";
 import { localSecrets, requireMode } from "./vite-guards";
 
 const ROOT = resolve(__dirname, "..");
@@ -109,87 +109,6 @@ describe("package.json scripts", () => {
 		const environment = ENVIRONMENTS.find((candidate) => name.endsWith(`:${candidate}`)) ?? "dev";
 		expect(/ -f (\S+)/.exec(scripts[name] ?? "")?.[1]).toBe(secretsFile(environment));
 	});
-
-	// `cf` uploads an empty secret as it is. The check has to come before the build
-	// and the upload, joined so that its failure stops both.
-	it.each(ENVIRONMENTS)("first-deploy:%s checks the file it uploads", (mode) => {
-		const build = mode === "dev" ? "build" : `build:${mode}`;
-		expect(scripts[`first-deploy:${mode}`]).toBe(
-			`pnpm run check:secrets ${mode} && pnpm run ${build} && cf deploy --prebuilt --mode ${mode} --secrets-file ${secretsFile(mode)}`,
-		);
-	});
-});
-
-describe("checkSecretsFile", () => {
-	it("finds nothing wrong with a complete file", () => {
-		const root = withFiles({ ".dev.vars.staging": COMPLETE });
-		expect(checkSecretsFile("staging", root)).toEqual([]);
-	});
-
-	it("reports a file that is not there, and the example to start from", () => {
-		expect(checkSecretsFile("staging", temporaryDir())).toEqual([
-			"not found, copy it from .dev.vars.staging.example",
-		]);
-	});
-
-	it.each(["", "   "])("names a secret left as %j", (value) => {
-		const root = withFiles({ ".dev.vars": { ...COMPLETE, DATABASE_HOST: value } });
-		expect(checkSecretsFile("dev", root)).toEqual(["empty: DATABASE_HOST"]);
-	});
-
-	it("names a declared secret the file leaves out", () => {
-		const { DATABASE_PASSWORD: _, ...rest } = COMPLETE;
-		const root = withFiles({ ".dev.vars.production": rest });
-		expect(checkSecretsFile("production", root)).toEqual(["missing: DATABASE_PASSWORD"]);
-	});
-
-	// Uploaded as a secret, it would override the value in cloudflare.config.ts.
-	it("names a key that is not a declared secret", () => {
-		const root = withFiles({ ".dev.vars.staging": { ...COMPLETE, CLOUDFLARE_ENV: "dev" } });
-		expect(checkSecretsFile("staging", root)).toEqual([
-			"not a secret in cloudflare.config.ts: CLOUDFLARE_ENV",
-		]);
-	});
-
-	it("never falls back to another environment's file", () => {
-		const root = withFiles({ ".dev.vars": COMPLETE });
-		expect(checkSecretsFile("production", root)).toHaveLength(1);
-	});
-});
-
-describe("pnpm check:secrets", () => {
-	const run = (cwd: string, ...args: string[]) => {
-		const { status, stdout, stderr } = spawnSync(
-			join(ROOT, "node_modules/.bin/tsx"),
-			[join(ROOT, "scripts/secret-files.ts"), ...args],
-			{ cwd, encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" },
-		);
-		return { status, output: stdout + stderr };
-	};
-
-	it("passes for the environment asked about, whatever the others look like", () => {
-		const { status, output } = run(withFiles({ ".dev.vars.staging": COMPLETE }), "staging");
-		expect(output).toContain(".dev.vars.staging");
-		expect(status).toBe(0);
-	}, 40_000);
-
-	it("checks every environment by default, fails, and prints no value", () => {
-		const root = withFiles({
-			".dev.vars": COMPLETE,
-			".dev.vars.staging": { ...COMPLETE, DATABASE_PASSWORD: "", EXTRA: "uniq-extra" },
-		});
-		const { status, output } = run(root);
-		expect(status).toBe(1);
-		for (const file of SECRETS) expect(output).toContain(file);
-		expect(output).toContain("DATABASE_PASSWORD");
-		expect(output).not.toContain("uniq-");
-	}, 40_000);
-
-	it("refuses an environment that does not exist", () => {
-		const { status, output } = run(temporaryDir(), "prod");
-		expect(output).toContain("dev, staging, production");
-		expect(status).toBe(1);
-	}, 40_000);
 });
 
 describe("the warnings of a dev server and a build", () => {
@@ -218,6 +137,20 @@ describe("the warnings of a dev server and a build", () => {
 		expect(warnings("build", "staging", { ".dev.vars.staging": values })).toEqual([
 			".dev.vars.staging: empty: DATABASE_HOST",
 			".dev.vars.staging: not a secret in cloudflare.config.ts: EXTRA",
+		]);
+	});
+
+	it.each(["", "   "])("name a secret left as %j", (value) => {
+		const values = { ...COMPLETE, DATABASE_HOST: value };
+		expect(warnings("serve", "development", { ".dev.vars": values })).toEqual([
+			".dev.vars: empty: DATABASE_HOST",
+		]);
+	});
+
+	it("name a declared secret the file leaves out", () => {
+		const { DATABASE_PASSWORD: _, ...rest } = COMPLETE;
+		expect(warnings("build", "production", { ".dev.vars.production": rest })).toEqual([
+			".dev.vars.production: missing: DATABASE_PASSWORD",
 		]);
 	});
 

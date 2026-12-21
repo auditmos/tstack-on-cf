@@ -16,6 +16,7 @@ import { checkDatabase } from "./queries";
 
 const ENV: Env = {
 	CLOUDFLARE_ENV: "dev",
+	SERVICE_NAME: "test",
 	DATABASE_HOST: "db.test.invalid/testdb?sslmode=require",
 	DATABASE_USERNAME: "neondb_owner",
 	DATABASE_PASSWORD: "npg_Secret123",

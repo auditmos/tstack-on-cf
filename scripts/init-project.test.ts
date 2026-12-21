@@ -1,51 +1,88 @@
-import { execFileSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
 	cpSync,
 	existsSync,
-	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	realpathSync,
 	rmSync,
+	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { ENV_FILES, fanoutEnv, ORIGINAL_WORKER_NAME, renameProject } from "./init-project";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { ENV_FILES, fanoutEnv } from "./init-project";
 
 const ROOT = resolve(__dirname, "..");
+const CONFIG = "cloudflare.config.ts";
 
-// Runs against the fixed original name, not whatever cloudflare.config.ts says now,
-// so it holds in the template and in every project initialised from it: in the
-// template it proves the rename reaches every mention, and in a derived project
-// the script is the only file left naming the template.
-describe("project rename", () => {
+describe("pnpm init-project", () => {
 	let root: string;
 
+	/** Runs the copied script and answers its one question. */
+	function run(name: string) {
+		return spawnSync(join(ROOT, "node_modules/.bin/tsx"), [join(root, "scripts/init-project.ts")], {
+			input: `${name}\n`,
+			encoding: "utf8",
+			timeout: 30_000,
+			killSignal: "SIGKILL",
+		});
+	}
+
+	const read = (file: string): string => readFileSync(join(root, file), "utf8");
+
 	beforeEach(() => {
-		root = mkdtempSync(join(tmpdir(), "init-project-rename-"));
+		root = mkdtempSync(join(realpathSync(tmpdir()), "init-project-"));
+		for (const file of ["package.json", CONFIG, "scripts"]) {
+			cpSync(join(ROOT, file), join(root, file), { recursive: true });
+		}
+		symlinkSync(join(ROOT, "node_modules"), join(root, "node_modules"));
 	});
 
 	afterEach(() => {
 		rmSync(root, { recursive: true, force: true });
 	});
 
-	it("leaves no tracked file naming the template except the script that knows it", () => {
-		const mentions = execFileSync("git", ["grep", "-l", "-F", ORIGINAL_WORKER_NAME], { cwd: ROOT })
-			.toString()
-			.trim()
-			.split("\n");
-		for (const file of mentions) {
-			mkdirSync(dirname(join(root, file)), { recursive: true });
-			cpSync(join(ROOT, file), join(root, file));
+	it("gives the name to the package, every Worker and the readiness response", async () => {
+		const { status, stdout } = run("my-app");
+		expect(stdout).toContain('Project "my-app" initialized');
+		expect(status).toBe(0);
+		expect(JSON.parse(read("package.json")).name).toBe("my-app");
+
+		const { default: config } = await import(pathToFileURL(join(root, CONFIG)).href);
+		for (const mode of ["dev", "staging", "production"]) {
+			const { name, env } = config({ mode, isPreview: false }).worker;
+			expect(name).toBe(`my-app-${mode}`);
+			expect(env.SERVICE_NAME.value).toBe("my-app");
 		}
+	}, 40_000);
 
-		renameProject("my-app", root);
+	// Replacing the old name wherever it occurs would find it again inside the new
+	// one, on every run: my-tstack-on-cf, then my-my-tstack-on-cf.
+	it("changes nothing on a second run, even when the name contains the template's", () => {
+		const template = JSON.parse(read("package.json")).name as string;
+		run(`my-${template}`);
+		const first = [read("package.json"), read(CONFIG)];
+		expect(first[1]).toContain(`"my-${template}"`);
 
-		const leftovers = mentions.filter((file) =>
-			readFileSync(join(root, file), "utf8").includes(ORIGINAL_WORKER_NAME),
-		);
-		expect(leftovers).toEqual(["scripts/init-project.ts"]);
-	});
+		expect(run(`my-${template}`).status).toBe(0);
+		expect([read("package.json"), read(CONFIG)]).toEqual(first);
+	}, 70_000);
+
+	it("replaces the first name when it is run again with another", () => {
+		run("first-name");
+		run("second-name");
+		expect(JSON.parse(read("package.json")).name).toBe("second-name");
+		expect(read(CONFIG)).toContain('"second-name"');
+		expect(read(CONFIG)).not.toContain("first-name");
+	}, 70_000);
+
+	it("refuses a name that is not kebab-case, and changes nothing", () => {
+		const before = read(CONFIG);
+		expect(run("My App").status).toBe(1);
+		expect(read(CONFIG)).toBe(before);
+	}, 40_000);
 });
 
 describe("env template fan-out", () => {

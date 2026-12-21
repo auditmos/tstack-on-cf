@@ -33,8 +33,8 @@ type Environment = {
 };
 
 /**
- * Warns about the secrets file of this run. Only a warning: a checkout without a
- * database still starts and builds. `first-deploy:*` is what refuses to go on.
+ * Names what is wrong with the secrets file of this run. Only a warning: a checkout
+ * without a database still starts and builds.
  */
 export const localSecrets = {
 	name: "local-secrets",

@@ -1,3 +1,10 @@
+## [2.4.8](https://github.com/auditmos/tstack-on-cf/compare/v2.4.7...v2.4.8) (2026-12-21)
+
+
+### Bug Fixes
+
+* **db:** refuse a host the driver cannot use before it sees the password ([b4510f7](https://github.com/auditmos/tstack-on-cf/commit/b4510f7efd0f0ced46b92ad4c16cf3ce98b16dca))
+
 ## [2.4.7](https://github.com/auditmos/tstack-on-cf/compare/v2.4.6...v2.4.7) (2026-12-21)
 
 

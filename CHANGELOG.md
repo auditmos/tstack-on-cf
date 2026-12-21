@@ -1,3 +1,10 @@
+## [2.4.7](https://github.com/auditmos/tstack-on-cf/compare/v2.4.6...v2.4.7) (2026-12-21)
+
+
+### Bug Fixes
+
+* **init:** name the project in one place ([dd52622](https://github.com/auditmos/tstack-on-cf/commit/dd52622e33fefb0f78edbe17fe4c9a56ba8126e7))
+
 ## [2.4.6](https://github.com/auditmos/tstack-on-cf/compare/v2.4.5...v2.4.6) (2026-12-17)
 
 

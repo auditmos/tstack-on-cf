@@ -1,3 +1,10 @@
+## [2.4.10](https://github.com/auditmos/tstack-on-cf/compare/v2.4.9...v2.4.10) (2026-12-21)
+
+
+### Bug Fixes
+
+* **clients:** make every client reachable from the page ([8131613](https://github.com/auditmos/tstack-on-cf/commit/813161372d97c29dc250378f6be63732058467c0))
+
 ## [2.4.9](https://github.com/auditmos/tstack-on-cf/compare/v2.4.8...v2.4.9) (2026-12-21)
 
 

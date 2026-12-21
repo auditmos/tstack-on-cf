@@ -12,7 +12,7 @@ This guide will help you get started.
 
 | File | Role |
 |------|------|
-| `AGENTS.md` | Project-wide context (`.claude/CLAUDE.md` is a symlink to it) |
+| `AGENTS.md` | Project-wide context |
 | `.claude/rules/*` | Auto-load per file path, enforce patterns |
 | `docs/` | Business requirements and design docs |
 | `docs/decisions/` | Standing decisions — read before re-litigating one |

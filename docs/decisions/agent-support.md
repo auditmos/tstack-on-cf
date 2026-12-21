@@ -13,7 +13,7 @@ stated in the matrix below instead.
 
 | Tool | Support | What it reads here |
 | ---- | ------- | ------------------ |
-| **Claude Code** | First-class | `.claude/CLAUDE.md`, `.claude/rules/` (path-scoped, activate on the files being edited), `.claude/settings.json` |
+| **Claude Code** | First-class | `AGENTS.md` (version 2.1.277 or later), `.claude/rules/` (path-scoped, activate on the files being edited), `.claude/settings.json` |
 | **Any tool implementing the `AGENTS.md` convention** — Codex CLI, Cursor, Zed, GitHub Copilot's coding agent, and others; check your tool's own documentation | Best-effort | `AGENTS.md` only: stack, layout, commands, and the verification steps. The path-scoped rules under `.claude/rules/` are not picked up |
 | **Cursor** (`.cursor/rules/`), **Windsurf** (`.windsurfrules`), **GitHub Copilot** (`.github/copilot-instructions.md`), **Gemini CLI** (`GEMINI.md`), **Aider** (`CONVENTIONS.md`) | Unsupported | Nothing. No such file ships here. Adding one is yours to write and yours to keep current |
 | **Codex CLI local state** (`.codex/`) | Not shipped | Gitignored. If it exists in your checkout it is yours, not the template's |
@@ -39,9 +39,10 @@ instructions are stale, and stale instructions are harder to detect than absent
 ones.
 
 `AGENTS.md` is the hedge. It is a convention several tools already read, so
-tool-neutral guidance reaches them without a per-tool file. `.claude/CLAUDE.md`
-is a symlink to it — one file, two names, no synchronisation. That is the only
-form of mirroring this template will do: the kind the filesystem maintains.
+tool-neutral guidance reaches them without a per-tool file. Claude Code reads it
+too, but only while no `CLAUDE.md`, `.claude/CLAUDE.md` or `CLAUDE.local.md`
+sits beside or above it, so this template ships none of them and
+`src/agent-docs.test.ts` fails if a `CLAUDE.md` comes back.
 
 ## Decide differently when
 
@@ -49,10 +50,11 @@ form of mirroring this template will do: the kind the filesystem maintains.
   config and own it. Prefer a symlink to `AGENTS.md` over a copy where the tool's
   format allows it; where it does not, keep the copy thin — point at
   `AGENTS.md` rather than restating it.
-- **You are on a checkout without symlink support** (Windows without developer
-  mode, some archive extractions). `.claude/CLAUDE.md` may arrive as a text file
-  containing the path `../AGENTS.md`. Replace it with a real copy and accept the
-  synchronisation cost, or enable symlinks.
+- **You want personal instructions in a `CLAUDE.local.md`.** It counts as a
+  `CLAUDE.md`, so Claude Code stops reading `AGENTS.md` for you. Set Project
+  instructions to `claude-md-and-agents-md` in `/config` to load both.
+- **Someone on your team runs Claude Code older than 2.1.277.** It reads only
+  `CLAUDE.md` files. Update it rather than adding one.
 - **A tool's convention becomes near-universal.** Adding a file that many tools
   read is a different trade from adding one that a single tool reads — that is
   the reasoning that put `AGENTS.md` here in the first place, and it applies

@@ -2,6 +2,8 @@
 
 TanStack Start frontend + Hono API backend on Cloudflare Workers.
 
+Every coding agent reads this file; never add a `CLAUDE.md`, because Claude Code then reads that instead.
+
 ## Stack
 
 | Layer | Technology |

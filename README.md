@@ -630,9 +630,8 @@ Add a project to `vitest.config.ts` to run tests under another environment — e
 
 This template is set up for agent-assisted development:
 
-- `.claude/CLAUDE.md` — project-wide instructions.
+- `AGENTS.md` — project-wide instructions, the same file for every coding agent. Claude Code reads it from version 2.1.277 on, as long as no `CLAUDE.md` or `CLAUDE.local.md` sits beside or above it.
 - `.claude/rules/` — topic rules (`general.md`, `deep-modules.md`, `error-handling.md`, `atomic-imports.md`, `cloudflare-deployment.md`, plus stack-specific rules under `.claude/rules/db/` and `.claude/rules/frontend/`) that activate automatically based on the files being edited.
-- `AGENTS.md` — agent workflow guide.
 - `docs/` — single source of truth for business requirements and design docs.
 
 Not every agent tool is supported to the same degree, and guessing wrong wastes a session. The support level of each is stated in [Agent support](docs/decisions/agent-support.md).

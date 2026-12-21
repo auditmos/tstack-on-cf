@@ -13,7 +13,7 @@ stated in the matrix below instead.
 
 | Tool | Support | What it reads here |
 | ---- | ------- | ------------------ |
-| **Claude Code** | First-class | `AGENTS.md` (version 2.1.277 or later), `.claude/rules/` (path-scoped, activate on the files being edited), `.claude/settings.json` |
+| **Claude Code** | First-class | `AGENTS.md` (version 2.1.277 or later), `.claude/rules/` (path-scoped, activate on the files being edited), `.claude/settings.json`, `.mcp.json` |
 | **Any tool implementing the `AGENTS.md` convention** — Codex CLI, Cursor, Zed, GitHub Copilot's coding agent, and others; check your tool's own documentation | Best-effort | `AGENTS.md` only: stack, layout, commands, and the verification steps. The path-scoped rules under `.claude/rules/` are not picked up |
 | **Cursor** (`.cursor/rules/`), **Windsurf** (`.windsurfrules`), **GitHub Copilot** (`.github/copilot-instructions.md`), **Gemini CLI** (`GEMINI.md`), **Aider** (`CONVENTIONS.md`) | Unsupported | Nothing. No such file ships here. Adding one is yours to write and yours to keep current |
 | **Codex CLI local state** (`.codex/`) | Not shipped | Gitignored. If it exists in your checkout it is yours, not the template's |

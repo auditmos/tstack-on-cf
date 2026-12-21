@@ -58,7 +58,13 @@
 				"noExplicitAny": "error",
 				"noTsIgnore": "error",
 				"noConsole": "error"
+			},
+			"nursery": {
+				"noFloatingPromises": "error"
 			}
+		},
+		"domains": {
+			"project": "recommended"
 		}
 	},
 	"assist": {
@@ -118,6 +124,7 @@
 			"**",
 			"!**/node_modules",
 			"!**/dist",
+			"!**/coverage",
 			"!**/.wrangler",
 			"!**/.cache",
 			"!**/*.tsbuildinfo",

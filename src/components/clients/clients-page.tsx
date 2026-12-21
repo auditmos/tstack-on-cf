@@ -115,7 +115,7 @@ export function ClientsPage() {
 	const createMutation = useMutation({
 		mutationFn: apiCreateClient,
 		onSuccess: () => {
-			queryClient.invalidateQueries({ queryKey: clientsQueryOptions.queryKey });
+			void queryClient.invalidateQueries({ queryKey: clientsQueryOptions.queryKey });
 			setDialogOpen(false);
 		},
 	});
@@ -123,7 +123,7 @@ export function ClientsPage() {
 	const updateMutation = useMutation({
 		mutationFn: apiUpdateClient,
 		onSuccess: () => {
-			queryClient.invalidateQueries({ queryKey: clientsQueryOptions.queryKey });
+			void queryClient.invalidateQueries({ queryKey: clientsQueryOptions.queryKey });
 			setEditingClient(null);
 			setDialogOpen(false);
 		},
@@ -132,7 +132,7 @@ export function ClientsPage() {
 	const deleteMutation = useMutation({
 		mutationFn: apiDeleteClient,
 		onSuccess: () => {
-			queryClient.invalidateQueries({ queryKey: clientsQueryOptions.queryKey });
+			void queryClient.invalidateQueries({ queryKey: clientsQueryOptions.queryKey });
 		},
 	});
 

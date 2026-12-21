@@ -9,9 +9,9 @@ export type ApiMiddleware = MiddlewareHandler<{ Bindings: Env }>;
  * ## Authentication seam
  *
  * Every middleware passed here runs on `*` before any handler the endpoint
- * registers, so this is the attachment point for authentication, and the one
- * place to attach it from — an endpoint is only as protected as the factory
- * that built it.
+ * registers, so this is where an endpoint's authentication attaches — it is
+ * only as protected as the factory call that built it. Server functions never
+ * reach Hono and need a check of their own.
  *
  * ```ts
  * const requireApiKey: ApiMiddleware = async (c, next) => {

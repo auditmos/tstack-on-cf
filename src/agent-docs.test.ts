@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const ROOT = resolve(__dirname, "..");
@@ -13,4 +13,13 @@ describe("project instructions", () => {
 	it.each(["CLAUDE.md", ".claude/CLAUDE.md"])("have no %s to hide them", (path) => {
 		expect(existsSync(resolve(ROOT, path))).toBe(false);
 	});
+});
+
+it(".mcp.json points agents at the Cloudflare docs server", () => {
+	const { mcpServers } = JSON.parse(readFileSync(resolve(ROOT, ".mcp.json"), "utf8")) as {
+		mcpServers: Record<string, { url: string }>;
+	};
+	expect(Object.values(mcpServers).map(({ url }) => url)).toEqual([
+		"https://docs.mcp.cloudflare.com/mcp",
+	]);
 });

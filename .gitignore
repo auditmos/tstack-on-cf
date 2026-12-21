@@ -2,6 +2,8 @@ node_modules
 .DS_Store
 dist
 dist-ssr
+coverage
+*.tsbuildinfo
 *.local
 count.txt
 .nitro
@@ -25,6 +27,11 @@ count.txt
 # cf build output, generated types and local state (.wrangler/ is from before cf)
 .cloudflare/
 .wrangler/
+
+# Claude Code local state
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+.claude/skills/
 
 # Codex CLI local state
 .codex/

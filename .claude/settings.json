@@ -58,14 +58,14 @@
 		],
 		"deny": [
 			"Bash(rm -rf:*)",
-			"Read(./.env)",
-			"Read(./.env.*)",
+			"Read(**/.env)",
+			"Read(**/.env.*)",
 			"Read(!.env.example)",
-			"Read(./.dev.vars)",
-			"Read(./.dev.vars.*)",
+			"Read(**/.dev.vars)",
+			"Read(**/.dev.vars.*)",
 			"Read(!.dev.vars*.example)",
-			"Read(./.staging.vars)",
-			"Read(./.production.vars)"
+			"Read(**/.staging.vars)",
+			"Read(**/.production.vars)"
 		]
 	}
 }

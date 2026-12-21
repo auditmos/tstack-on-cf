@@ -4,28 +4,43 @@ import { resolve } from "node:path";
 const ROOT = resolve(__dirname, "..");
 const readme = readFileSync(resolve(ROOT, "README.md"), "utf8");
 
-describe("README cloudflare.config.ts snippet", () => {
-	const section = readme.slice(readme.indexOf("### `cloudflare.config.ts`"));
-	const snippet = section.match(/```ts\n([\s\S]*?)```/)?.[1] ?? "";
-	const codeLines = (text: string) =>
-		text
-			.split("\n")
-			.map((line) => line.trim())
-			.filter((line) => line !== "" && !line.startsWith("//"));
-	const actual = codeLines(readFileSync(resolve(ROOT, "cloudflare.config.ts"), "utf8"));
+/** The files the README quotes, and the heading each snippet follows. */
+const EXCERPTS = [
+	{ file: "cloudflare.config.ts", heading: "### `cloudflare.config.ts`" },
+	{ file: "src/server.ts", heading: "### Custom Server Entry (`src/server.ts`)" },
+	{ file: "src/hono/api.ts", heading: "### Mounting a New Endpoint" },
+];
 
-	// The snippet is an excerpt, so it may omit lines — but every line it does
-	// show has to be in the real file, in the same order. Drift is not fine.
-	it("shows only lines the file has, in the file's order", () => {
-		const shown = codeLines(snippet);
+const isComment = (line: string) => /^\s*(\/\/|\/\*|\*)/.test(line);
+
+describe.each(EXCERPTS)("README $file snippet", ({ file, heading }) => {
+	const section = readme.slice(readme.indexOf(`\n${heading}\n`));
+	const snippet = section.match(/```ts\n([\s\S]*?)```/)?.[1] ?? "";
+	const shown = snippet
+		.split("\n")
+		.filter((line) => line.trim() !== "" && (!isComment(line) || line.includes("…")));
+	const actual = readFileSync(resolve(ROOT, file), "utf8")
+		.split("\n")
+		.filter((line) => line.trim() !== "" && !isComment(line));
+
+	// An excerpt may leave out whole one-line statements, such as an endpoint you
+	// mounted. Leaving out part of a statement changes what a reader copies, so
+	// that takes a `// …` comment in its place.
+	it("shows only lines the file has, in order, and marks what it cuts", () => {
 		expect(shown.length).toBeGreaterThan(0);
 		let from = 0;
+		let marked = false;
 		for (const line of shown) {
-			const at = actual.indexOf(line, from);
-			expect(at, `not in cloudflare.config.ts from line ${from}: ${line}`).toBeGreaterThanOrEqual(
-				0,
-			);
+			if (isComment(line)) {
+				marked = true;
+				continue;
+			}
+			const at = actual.findIndex((l, i) => i >= from && l.trim() === line.trim());
+			expect(at, `not in ${file} after line ${from}: ${line}`).toBeGreaterThanOrEqual(0);
+			const cut = actual.slice(from, at).filter((l) => /^\s/.test(l));
+			expect(marked ? [] : cut, `cut without a "// …" before: ${line}`).toEqual([]);
 			from = at + 1;
+			marked = false;
 		}
 	});
 });

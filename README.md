@@ -12,10 +12,10 @@ Use it as the starting point for your next project — clone it, rename it, wire
 
 1. Click **Use this template** on GitHub (or `gh repo create --template`).
 2. `pnpm install`.
-3. `pnpm run init-project` — prompts for a kebab-case project name, renames the project in `cloudflare.config.ts` + `package.json`, and creates `.env` and each environment's secrets file (`.dev.vars`, `.dev.vars.staging`, `.dev.vars.production`) from its `.example`. Idempotent — re-runnable, never overwrites filled-in files. The script's "Next steps" output lists every field that still needs a value.
+3. `pnpm run init-project` — prompts for a kebab-case project name, renames the project in `package.json`, `cloudflare.config.ts`, this README and the release runbook, and creates `.env` and each environment's secrets file (`.dev.vars`, `.dev.vars.staging`, `.dev.vars.production`) from its `.example`. Idempotent — re-runnable, never overwrites filled-in files. The script's "Next steps" output lists every field that still needs a value.
 4. Provision a Neon database and fill `DATABASE_HOST/USERNAME/PASSWORD` in `.dev.vars` (and the staging / production variants when you deploy them).
 5. Run `pnpm cf-typegen && pnpm db:migrate:dev && pnpm dev`.
-6. *(Optional, when you're done with the demo)* delete `src/db/client/` and `src/hono/api/clients.ts`. Then start modelling your own domain.
+6. Model your own domain, then remove the two demos: [Remove these on project start](#remove-these-on-project-start) names every file to delete or edit.
 
 See [Quick Start](#quick-start) below for the dev-loop commands.
 
@@ -23,7 +23,7 @@ See [Quick Start](#quick-start) below for the dev-loop commands.
 
 ## Remove these on project start
 
-The following files exist purely to demonstrate the server-function + middleware wiring. They are not imported by any production route — delete them as soon as you start modelling your own domain so they don't linger in the import graph or your search results:
+The following files exist purely to demonstrate the server-function + middleware wiring. Only the home page uses them — delete them as soon as you start modelling your own domain so they don't linger in the import graph or your search results:
 
 - `src/core/middleware/example-middleware.ts`
 - `src/core/functions/example-functions.ts`
@@ -31,12 +31,40 @@ The following files exist purely to demonstrate the server-function + middleware
 - `src/components/demo/middleware-demo.tsx`
 - `src/components/demo/index.ts`
 
-Delete the `*.test.ts` files beside them too. After deleting, also drop the matching `src/readme-demo-cleanup.test.ts` (it exists to keep this list honest) and run `pnpm knip` to catch any stragglers.
+Delete the `*.test.ts` files beside them too, and take `MiddlewareDemo` out of `src/routes/index.tsx`, or the build fails.
+
+### The clients demo
+
+The clients demo is the worked example of a domain: a table, its API and a page. Build your first domain beside it, then delete it, along with the tests beside these files:
+
+- `src/db/client/`
+- `src/hono/api/clients.ts`
+- `src/hono/services/client-service.ts`
+- `src/core/functions/client-functions.ts`
+- `src/components/clients/`
+- `src/routes/clients.tsx`
+
+Then edit the files that still use it:
+
+| File | Change |
+| ---- | ------ |
+| `src/hono/api.ts` | Drop the import and the `/clients` mount |
+| `src/db/schema.ts` | Export your own tables instead |
+| `scripts/seed.ts` | Insert rows into your own table |
+| `src/components/landing/hero-section.tsx` | Link the button to your own page |
+| `scripts/check-bundle-budget.ts` | Swap the `/clients` limit for your own page's |
+| `src/server.worker.test.ts` | Send the `/api/clients` requests to an endpoint of yours that queries the database |
+
+`pnpm db:generate:dev` then writes the migration that drops the `clients` table.
+
+### Check the result
+
+Run `pnpm build`, `pnpm types`, `pnpm test` and `pnpm knip`, which names whatever nothing uses any more. The tests that still fail are the ones checking this README, wherever it names a file you deleted. Update or delete those passages. Two go together with their tests: these sections with `src/readme-demo-cleanup.test.ts`, and the server function examples with "README server function snippets" in `src/readme-truth.test.ts`.
 
 ## Why this template
 
 - **Edge-first** — single `src/server.ts` entrypoint that routes `/api/*` to Hono and everything else to TanStack Start, all running on Cloudflare Workers.
-- **Type-safe end-to-end** — strict TypeScript, Zod at every boundary, Drizzle-inferred DB types, typed Cloudflare `Env` inferred from `cloudflare.config.ts`.
+- **Type-safe end-to-end** — strict TypeScript, Zod at every boundary, domain types inferred from the Zod schemas, typed Cloudflare `Env` inferred from `cloudflare.config.ts`.
 - **Deep modules** — domain-oriented layout (`src/db/{domain}/`, `src/hono/api/{name}.ts`) with narrow public APIs. See `.claude/rules/deep-modules.md`.
 - **Batteries included** — error infrastructure, Neon + Drizzle migrations, Shadcn/UI, TanStack Query SSR hydration, Vitest, Biome, knip, semantic-release, taze.
 - **Agent-friendly** — project rules in `.claude/rules/` activate automatically based on the files you touch.
@@ -98,6 +126,7 @@ Knowing the deploy scripts is not the same as knowing the order to run them in. 
 ```
 src/
 ├── server.ts                  # CF Workers entry — routes /api/* → Hono, rest → TanStack Start
+├── start.tsx                  # Start options: server-function error boundary, AppError adapter
 ├── router.tsx                 # TanStack Router instance
 ├── routes/                    # File-based routes (auto-generates routeTree.gen.ts)
 │   ├── __root.tsx
@@ -108,9 +137,11 @@ src/
 │   ├── landing/               # Landing page sections
 │   ├── navigation/            # App navigation
 │   ├── theme/                 # Theme provider / toggle
+│   ├── demo/                  # Server-function demo on the home page
 │   └── clients/               # Feature components
 ├── core/
 │   ├── errors.ts              # AppError, ApiError, InvariantError, Result<T>, isUniqueViolation
+│   ├── unhandled-error.ts     # The redacted log record of an unexpected error
 │   ├── functions/             # TanStack server functions
 │   └── middleware/            # Server-function middleware
 ├── db/
@@ -124,14 +155,14 @@ src/
 ├── hono/
 │   ├── factory.ts             # Typed Hono factory with CF Bindings
 │   ├── validation.ts          # parseRequest, parseJsonBody → VALIDATION AppError
-│   ├── api.ts                 # Router: requestId, onError, mounts /api/health, /api/clients
+│   ├── api.ts                 # Router: requestId, catchNonError, onError, notFound, endpoint mounts
 │   ├── api/
 │   │   ├── health.ts
 │   │   └── clients.ts         # REST CRUD for clients — thin handlers
 │   ├── services/
 │   │   └── client-service.ts  # Business rules; returns Result<T>
 │   └── middleware/
-│       └── error-handler.ts   # onErrorHandler — the API's one error renderer
+│       └── error-handler.ts   # onErrorHandler — the API's one error renderer; catchNonError
 ├── integrations/tanstack-query/
 ├── lib/
 ├── utils/
@@ -243,6 +274,10 @@ import handler from "@tanstack/react-start/server-entry";
 import { initDatabase } from "@/db";
 import { apiHono } from "@/hono/api";
 
+export function isApiRequest(pathname: string): boolean {
+  return pathname === "/api" || pathname.startsWith("/api/");
+}
+
 export default {
   fetch(request: Request, env: Env, ctx: ExecutionContext) {
     initDatabase({
@@ -253,12 +288,15 @@ export default {
 
     const url = new URL(request.url);
 
-    if (url.pathname.startsWith("/api/")) {
+    if (isApiRequest(url.pathname)) {
       return apiHono.fetch(request, env, ctx);
     }
 
-    return handler.fetch(request, { context: { fromFetch: true } });
+    return handler.fetch(request, {
+      context: { fromFetch: true },
+    });
   },
+  // …your Queue consumers and scheduled events
 };
 ```
 
@@ -438,10 +476,11 @@ import { AppError } from "@/core/errors";
 import clientsEndpoint from "@/hono/api/clients";
 import healthEndpoint from "@/hono/api/health";
 import { createHono } from "./factory";
-import { onErrorHandler } from "./middleware/error-handler";
+import { catchNonError, onErrorHandler } from "./middleware/error-handler";
 
 export const apiHono = createHono(
   requestId({ generator: (c) => c.req.header("cf-ray") ?? crypto.randomUUID() }),
+  catchNonError,
 ).basePath("/api");
 
 apiHono.onError(onErrorHandler);
@@ -450,6 +489,8 @@ apiHono.notFound((c) => onErrorHandler(new AppError("Not Found", "NOT_FOUND", 40
 apiHono.route("/health", healthEndpoint);
 apiHono.route("/clients", clientsEndpoint);
 ```
+
+`catchNonError` hands `onErrorHandler` a thrown value that is not an `Error`, which Hono would otherwise let escape unlogged. A middleware that only adds headers (CORS, secure headers) goes before it, anything else after.
 
 The `createHono()` factory types `Bindings: Env` so `c.env` is fully typed against your Cloudflare configuration.
 
@@ -466,7 +507,7 @@ The `createHono()` factory types `Bindings: Env` so `c.env` is fully typed again
 
 **The demo API is public, unauthenticated create-read-update-delete. It must not ship as-is.**
 
-Every `/api/*` route answers any request that reaches the Worker — including `POST`, `PUT` and `DELETE` on `/api/clients`. Anyone who knows the URL can write to and delete from your database. That is deliberate: these routes are scaffolding you delete, and a token check shipped in a template invites being mistaken for something production-grade. So no authentication is implemented here. What ships instead is the seam it attaches to.
+Every `/api/*` route answers any request that reaches the Worker — including `POST`, `PUT` and `DELETE` on `/api/clients`. Anyone who knows the URL can write to and delete from your database. The `/clients` page is just as public: its server function `listClients` reads the database without passing through `/api`. That is deliberate: these routes are scaffolding you delete, and a token check shipped in a template invites being mistaken for something production-grade. So no authentication is implemented here. What ships instead is the seam it attaches to.
 
 **Authentication attaches in `src/hono/factory.ts`.** `createHono()` applies every middleware it is handed to `*`, ahead of any handler the endpoint registers:
 
@@ -486,11 +527,13 @@ const clientsEndpoint = createHono(requireApiKey);
 
 Attach it per endpoint, or on the `createHono()` call in `src/hono/api.ts` to cover every mounted route at once. Existing call sites are untouched — `createHono()` with no arguments is exactly what it was, an unauthenticated endpoint.
 
+**Server functions need their own check.** They never reach Hono, so nothing attached above protects them. Write a `createMiddleware({ type: "function" })` that throws the same `AppError`, and attach it to one function with `.middleware([...])`, or to all of them in `functionMiddleware` in `src/start.tsx`, after `serverFnErrors`.
+
 Hono's own middleware works here too: `createHono(bearerAuth({ token: … }))` throws an `HTTPException`, which `onErrorHandler` renders as `{ error: "Unauthorized", code: "UNAUTHORIZED", requestId }` with the 401's `WWW-Authenticate` header intact. Put middleware you write in `src/hono/middleware/`, and make it throw rather than `return c.json(...)` — a returned body skips `onErrorHandler` and loses its `requestId`, so the `no-middleware-json-response` Biome plugin fails lint on it, whatever the context is named, on `c.text`, `c.body`, `c.html` and `c.newResponse`, and on a `new Response(…)` or `Response.json(…)` the middleware returns itself.
 
 **Before you deploy:**
 
-- Delete the demo surface or put authentication in front of it — `src/db/client/`, `src/hono/api/clients.ts`, and the `/clients` mount in `src/hono/api.ts`.
+- Delete [the clients demo](#the-clients-demo), or put authentication in front of both its API and its server function.
 - Decide what `/api/health/ready` may disclose. It currently returns the environment name and database reachability to anyone who asks.
 - Add cross-origin configuration if browsers on other origins will call this API. None is configured, so none is applied.
 - Add rate limiting. There is none, and a public write endpoint without it is a bill waiting to happen.
@@ -642,18 +685,19 @@ Add a project to `vitest.config.ts` to run tests under another environment — e
 This template is set up for agent-assisted development:
 
 - `AGENTS.md` — project-wide instructions, the same file for every coding agent. Claude Code reads it from version 2.1.277 on, as long as no `CLAUDE.md` or `CLAUDE.local.md` sits beside or above it.
-- `.claude/rules/` — topic rules (`general.md`, `deep-modules.md`, `error-handling.md`, `atomic-imports.md`, `cloudflare-deployment.md`, plus stack-specific rules under `.claude/rules/db/` and `.claude/rules/frontend/`) that activate automatically based on the files being edited.
+- `.claude/rules/` — topic rules. `general.md`, `deep-modules.md`, `error-handling.md` and `atomic-imports.md` always apply. `cloudflare-deployment.md` and the rules under `.claude/rules/api/`, `.claude/rules/db/` and `.claude/rules/frontend/` activate when an agent touches the files they cover.
 - `docs/` — single source of truth for business requirements and design docs.
 
 Not every agent tool is supported to the same degree, and guessing wrong wastes a session. The support level of each is stated in [Agent support](docs/decisions/agent-support.md).
 
 ### Decisions already made for you
 
-Three choices this template made on your behalf are written down rather than left to be inferred from the configuration. Each records what was decided, why, and the conditions under which you should decide differently:
+The choices this template made on your behalf are written down rather than left to be inferred from the code. Each records what was decided, why, and the conditions under which you should decide differently:
 
 - [Database driver](docs/decisions/database-driver.md) — why the fetch-based Neon driver rather than Hyperdrive.
 - [Smart Placement](docs/decisions/smart-placement.md) — why it ships off, when to turn it on, and how to measure whether it helped.
 - [Agent support](docs/decisions/agent-support.md) — which agent tooling is first-class, best-effort, or unsupported.
+- [Error handling](docs/decisions/error-handling.md) — why services return `Result<T>` and one renderer writes every error body.
 
 ## Learn More
 

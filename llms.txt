@@ -5,12 +5,23 @@
 ## Project
 
 - [Project overview](AGENTS.md): Stack, project structure, scripts, conventions
+- [README](README.md): Setup, secrets, database workflow, API contract, security posture
+
+## Docs
+
+- [Release & rollback runbook](docs/release-runbook.md): Release sequence per environment, verification, rollback, gradual rollout
+
+### Decisions
+- [Database driver](docs/decisions/database-driver.md): Why the fetch-based Neon driver, not Hyperdrive
+- [Smart Placement](docs/decisions/smart-placement.md): Why it ships off, when to enable it, how to measure it
+- [Agent support](docs/decisions/agent-support.md): Which agent tools are first-class, best-effort or unsupported
+- [Error handling](docs/decisions/error-handling.md): Why services return `Result<T>` and one renderer writes every error body
 
 ## Rules
 
 ### General
 - [General TypeScript](.claude/rules/general.md): Type safety, indexed access, naming, bug fix workflow
-- [Cloudflare Deployment](.claude/rules/cloudflare-deployment.md): Custom domains, HTTPS and SSL/TLS, one Worker per `--mode`, redirect-loop debugging
+- [Cloudflare Deployment](.claude/rules/cloudflare-deployment.md): Custom domains, HTTPS and SSL/TLS, one Worker per `--mode`, secrets files and first deploys, redirect-loop debugging
 - [Error Handling](.claude/rules/error-handling.md): Error layers, error classes, what is logged and how it is redacted, request ids, Result pattern and `unwrap`, Drizzle error unwrapping
 - [Atomic Symbol Edits](.claude/rules/atomic-imports.md): Define a symbol in the same Edit as its first use (PostToolUse `_` renames)
 - [Deep Modules](.claude/rules/deep-modules.md): Narrow interface, hidden implementation; module boundaries
@@ -22,7 +33,7 @@
 ### db
 - [Drizzle ORM](.claude/rules/db/drizzle.md): Domain modules, tables, query layer, migrations
 - [Zod Validation](.claude/rules/db/zod.md): Schema naming, Zod 4 API, validation, server function boundary
-- [Neon Postgres](.claude/rules/db/neon.md): HTTP driver connection, no transactions (use batch), env vars, seeds
+- [Neon Postgres](.claude/rules/db/neon.md): HTTP driver connection, invalid settings, no transactions (use batch), env vars, seeds
 
 ### frontend
 - [TanStack](.claude/rules/frontend/tanstack.md): Server functions, file routing, query-cache data loading, search params

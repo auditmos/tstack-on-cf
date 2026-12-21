@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const CI_WORKFLOW = resolve(__dirname, "..", ".github", "workflows", "ci.yml");
@@ -59,11 +59,23 @@ describe("CI workflow", () => {
 		expect(peers).toBeGreaterThan(install);
 		expect(peers).toBeLessThan(commands.indexOf("pnpm run build"));
 	});
+});
 
-	// The types are gitignored, so without this step a checkout has no `Env` at
-	// all and every later check fails for the wrong reason.
-	it("generates the worker types after install and before type-checking", () => {
-		const commands = runCommands(CI_WORKFLOW);
+// The types are gitignored, so a workflow that skips this step has no `Env` at
+// all and its type check fails. The release job did, on the first push after the
+// types left the repository, while CI passed.
+describe("every workflow that type-checks", () => {
+	const WORKFLOWS = resolve(CI_WORKFLOW, "..");
+	const typeChecking = readdirSync(WORKFLOWS).filter((file) =>
+		runCommands(resolve(WORKFLOWS, file)).includes("pnpm run types"),
+	);
+
+	it("includes the CI and release jobs", () => {
+		expect(typeChecking).toEqual(expect.arrayContaining(["ci.yml", "release.yml"]));
+	});
+
+	it.each(typeChecking)("%s generates the worker types after install and before that", (file) => {
+		const commands = runCommands(resolve(WORKFLOWS, file));
 		const typegen = commands.indexOf("pnpm run cf-typegen");
 		expect(typegen).toBeGreaterThan(commands.indexOf("pnpm install --frozen-lockfile"));
 		expect(typegen).toBeLessThan(commands.indexOf("pnpm run types"));

@@ -41,6 +41,10 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      # Generated from cloudflare.config.ts and gitignored, as in ci.yml.
+      - name: Generate Worker types
+        run: pnpm run cf-typegen
+
       - name: Lint
         run: pnpm run lint:ci
 

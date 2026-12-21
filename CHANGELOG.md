@@ -1,3 +1,10 @@
+## [2.4.11](https://github.com/auditmos/tstack-on-cf/compare/v2.4.10...v2.4.11) (2026-12-21)
+
+
+### Bug Fixes
+
+* **clients:** answer 400 to a limit or offset that is not a whole number ([e0d9127](https://github.com/auditmos/tstack-on-cf/commit/e0d91276f7d388c53542778e246be22342dc360a))
+
 ## [2.4.10](https://github.com/auditmos/tstack-on-cf/compare/v2.4.9...v2.4.10) (2026-12-21)
 
 

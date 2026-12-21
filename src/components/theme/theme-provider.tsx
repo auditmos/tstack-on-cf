@@ -175,12 +175,13 @@ export function ThemeProvider({
 
 	const value = React.useMemo(
 		() => ({
-			theme,
+			// The server cannot read the stored choice, so the first render must not show it either.
+			theme: isMounted ? theme : defaultTheme,
 			setTheme,
 			resolvedTheme: isMounted ? resolvedTheme : undefined,
 			systemTheme: isMounted ? systemTheme : undefined,
 		}),
-		[theme, setTheme, resolvedTheme, systemTheme, isMounted],
+		[theme, defaultTheme, setTheme, resolvedTheme, systemTheme, isMounted],
 	);
 
 	return (

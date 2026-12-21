@@ -35,6 +35,8 @@ describe("the page in the /clients URL", () => {
 		["/clients?page=1.5", undefined],
 		["/clients?page=abc", undefined],
 		["/clients?page=1e300", undefined],
+		// A whole number, but the offset it asks for is not a safe one.
+		["/clients?page=9007199254740991", undefined],
 	])("reads %s as %s", (url, page) => {
 		expect(matchOf(url)).toMatchObject({ routeId: "/clients", search: { page } });
 	});

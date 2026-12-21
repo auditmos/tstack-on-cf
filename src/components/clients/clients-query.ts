@@ -23,5 +23,6 @@ export function clientsQueryOptions(page: number) {
  */
 export function parseClientsSearch(search: Record<string, unknown>): { page?: number } {
 	const page = Number(search.page);
-	return { page: Number.isSafeInteger(page) && page > 1 ? page : undefined };
+	const isPage = Number.isInteger(page) && page > 1 && Number.isSafeInteger(page * PAGE_SIZE);
+	return { page: isPage ? page : undefined };
 }

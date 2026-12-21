@@ -144,6 +144,18 @@ describe("clients API validation errors", () => {
 		expect(res.status).toBe(400);
 		expect(await res.json()).toMatchObject({ code: "VALIDATION", field: "limit" });
 	});
+
+	// Postgres takes only a bigint for LIMIT and OFFSET: anything else would be a 500.
+	it.each([
+		["limit", "1.5"],
+		["offset", "0.5"],
+		["offset", "1e300"],
+	])("rejects a %s of %s before the database does", async (field, value) => {
+		const res = await apiHono.request(`/api/clients?${field}=${value}`);
+
+		expect(res.status).toBe(400);
+		expect(await res.json()).toMatchObject({ code: "VALIDATION", field });
+	});
 });
 
 /** What Drizzle throws on a unique constraint: the pg error sits on `cause`. */

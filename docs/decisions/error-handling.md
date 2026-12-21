@@ -218,10 +218,10 @@ this repository:
     function's HTTP method and its `route` is `serverFn:<name>`, the name Start's
     compiler gives the function (`serverFn:listClients`), or `serverFn:unknown`.
     The secrets to redact come from `env` of `cloudflare:workers`.
-  - A thrown `null`, `""`, `0`, `false` or `NaN` counts as thrown too. Start's
-    chain rethrows only a truthy error, so these come back as the result's
-    `error` instead, and the boundary reads them there. A thrown `undefined`
-    cannot be told from a function that returns nothing, so it stays a success.
+  - A thrown `null`, `""`, `0`, `false` or `NaN` counts as thrown too, and since
+    Start 1.169 a thrown `undefined`: `next()` rejects with any of them. The
+    release candidates resolved with a falsy one as the result's `error`, where
+    the boundary still looks, and took a thrown `undefined` for a success.
   - A failure the result delivers after the handler returned is handled like
     a throw (#52). The boundary walks the handler's value (arrays, plain
     objects, prototype `Object.prototype` or `null`, `Map` values and `Set`

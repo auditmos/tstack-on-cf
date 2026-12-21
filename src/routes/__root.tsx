@@ -7,7 +7,9 @@ import { TanStackRouterDevtools } from "@tanstack/react-router-devtools";
 import type * as React from "react";
 import { DefaultCatchBoundary } from "@/components/default-catch-boundary";
 import { NotFound } from "@/components/not-found";
-import { ErrorPageTheme, ThemeProvider } from "@/components/theme";
+// Not from the barrel: Rolldown would put its theme menu in every page's bundle
+import { ErrorPageTheme } from "@/components/theme/error-page-theme";
+import { ThemeProvider } from "@/components/theme/theme-provider";
 import appCss from "@/styles.css?url";
 import { seo } from "@/utils/seo";
 

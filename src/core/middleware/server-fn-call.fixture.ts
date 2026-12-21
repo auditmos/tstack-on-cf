@@ -8,8 +8,9 @@
  * Assumptions it encodes:
  * - Start awaits the handler, then hands the boundary its value as the
  *   `result` of the context object `next()` resolves with; it sends
- *   `{ result, error, context }` with `toCrossJSONStream`, and its client reads
- *   each record as it arrives with `fromCrossJSON` and one `refs` map.
+ *   `{ result }`, or `{ error }` for a call that rejected, with
+ *   `toCrossJSONStream`, and its client reads each record as it arrives with
+ *   `fromCrossJSON` and one `refs` map.
  * - A failing source fails a little later (a timer), after the boundary ran,
  *   as a database call would.
  */
@@ -50,13 +51,13 @@ export async function runBoundary(given: Returned, name = "listClients"): Promis
 /** The plugins Start sends a server function's answer with: the app's adapters ahead of the router's. */
 export const PLUGINS = [makeSerovalPlugin(appErrorAdapter), ...createDefaultSerovalPlugins()];
 
-/**
- * What Start sends for a call that rejected with `error` (`toCrossJSONAsync`
- * of it, in its handler's `catch`), and what its client reads back.
- */
+/** What Start sends for a call that rejected with `error`, and what its client rejects with. */
 export async function sentFor(error: unknown): Promise<{ wire: string; client: unknown }> {
-	const wire = JSON.stringify(await toCrossJSONAsync(error, { refs: new Map(), plugins: PLUGINS }));
-	return { wire, client: fromCrossJSON(JSON.parse(wire), { refs: new Map(), plugins: PLUGINS }) };
+	const wire = JSON.stringify(
+		await toCrossJSONAsync({ error }, { refs: new Map(), plugins: PLUGINS }),
+	);
+	const read = fromCrossJSON(JSON.parse(wire), { refs: new Map(), plugins: PLUGINS });
+	return { wire, client: (read as { error: unknown }).error };
 }
 
 /**
@@ -67,7 +68,7 @@ export async function sentFor(error: unknown): Promise<{ wire: string; client: u
 export function serializationFailureOf(returned: Returned): unknown {
 	let failure: unknown;
 	toCrossJSONStream(
-		{ result: returned.result, error: returned.error, context: {} },
+		{ result: returned.result },
 		{
 			refs: new Map(),
 			plugins: PLUGINS,
@@ -99,9 +100,9 @@ export function callServerFn(value: unknown, name?: string): Promise<Returned> {
 
 /**
  * Sends what the boundary returned as Start's server-function handler does
- * (`toCrossJSONStream` of `{ result, error, context }`, the app's adapters
- * ahead of the router's plugins) and reads it back as Start's client does,
- * each record as it is sent, with one `refs` map. `client` is the `result` the
+ * (`toCrossJSONStream` of `{ result }`, the app's adapters ahead of the
+ * router's plugins) and reads it back as Start's client does, each record as
+ * it is sent, with one `refs` map. `client` is the `result` the
  * client reads; `wire` resolves with every record sent, once every promise,
  * iterable and stream in it has settled.
  */
@@ -111,7 +112,7 @@ export function overTheWire(returned: Returned): { client: unknown; wire: Promis
 	let root: { result: unknown } | undefined;
 	const wire = new Promise<string>((resolve, reject) => {
 		toCrossJSONStream(
-			{ result: returned.result, error: returned.error, context: {} },
+			{ result: returned.result },
 			{
 				refs: new Map(),
 				plugins: PLUGINS,

@@ -59,14 +59,12 @@ async function thrownBy(next: () => Promise<unknown>, name?: string | null): Pro
 }
 
 /**
- * `next` as Start's chain answers when the rest of it throws `value`: its
- * `userNext` rethrows a truthy error, but resolves with `{ error: value }` for
- * a falsy one (`null`, `""`, `0`, `false`), which the boundary must still see.
+ * `next` as Start's chain answers when the rest of it throws `value`: it
+ * rejects with it, a falsy one and `undefined` included.
  */
 function chainThrowing(value: unknown): () => Promise<unknown> {
 	return async () => {
-		if (value) throw value;
-		return { context: {}, error: value };
+		throw value;
 	};
 }
 
@@ -261,9 +259,7 @@ describe("serverFnErrors", () => {
 	);
 
 	// Every value JavaScript can throw that is not an AppError, nor Start's
-	// redirect, notFound or Response: truthy ones reach the boundary as a
-	// rejection, falsy ones as the chain's `error`. A thrown `undefined` cannot be
-	// told from a function that returns nothing, so it is not in the table.
+	// redirect, notFound or Response.
 	it.each([
 		["an Error", new Error("boom"), "Error", "boom"],
 		["a TypeError", new TypeError("boom"), "TypeError", "boom"],
@@ -277,6 +273,7 @@ describe("serverFnErrors", () => {
 		["0n", 0n, "NonError", "0"],
 		["false", false, "NonError", "false"],
 		["NaN", Number.NaN, "NonError", "NaN"],
+		["undefined", undefined, "NonError", "undefined"],
 	])(
 		"logs %s once and replaces it with a 500 INTERNAL AppError",
 		async (_label, value, name, message) => {
@@ -294,6 +291,16 @@ describe("serverFnErrors", () => {
 				route: "serverFn:listClients",
 				error: { name, message },
 			});
+		},
+	);
+
+	// Start before 1.169 resolved with a falsy thrown value as the chain's `error`.
+	it.each([null, "", 0, false, Number.NaN])(
+		"handles %j in the result's error like a throw",
+		async (value) => {
+			const thrown = await thrownBy(async () => ({ context: {}, error: value }));
+			expect(thrown).toMatchObject({ code: "INTERNAL", status: 500, requestId: CF_RAY });
+			expect(loggedRecord()).toMatchObject({ error: { name: "NonError", message: String(value) } });
 		},
 	);
 

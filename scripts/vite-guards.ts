@@ -3,7 +3,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Plugin } from "vite";
-import { secretProblems } from "./secret-files";
+import { secretProblems } from "./secret-files.ts";
 
 /**
  * Every deploy builds first, and Vite runs a build that names no mode as

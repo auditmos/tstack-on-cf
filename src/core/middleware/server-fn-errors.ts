@@ -74,9 +74,10 @@ interface Where {
 }
 
 /**
- * Start's chain rethrows only a truthy error (`if (result.error) throw`), so a
- * thrown `null`, `""`, `0`, `false` or `NaN` comes back as the result's
- * `error`. A thrown `undefined` cannot be told from no error at all.
+ * Start's release candidates rethrew only a truthy error, so a thrown `null`,
+ * `""`, `0`, `false` or `NaN` came back as the result's `error`. Since 1.169
+ * `next()` rejects with any thrown value, `undefined` included, and the `catch`
+ * above takes them all: this finds nothing there.
  */
 function threwFalsy(result: unknown): result is { error: unknown } {
 	return (

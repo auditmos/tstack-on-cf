@@ -1,5 +1,6 @@
 /**
- * Browser APIs jsdom does not implement, stubbed for the component project.
+ * Browser APIs jsdom does not implement, or that a test has to control, stubbed
+ * for the component project.
  *
  * Three things reach for them here: Radix primitives position themselves with
  * observers a real browser provides, the theme provider asks the browser what
@@ -54,7 +55,8 @@ function stubMediaQueryList(query: string): MediaQueryList {
 	return list;
 }
 
-window.matchMedia ??= stubMediaQueryList;
+// Always, not `??=`: jsdom has its own, but there no test can choose the scheme.
+window.matchMedia = stubMediaQueryList;
 
 /**
  * Web Storage, in memory.

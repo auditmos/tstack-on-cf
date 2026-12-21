@@ -42,7 +42,7 @@ describe("major-upgrades workflow", () => {
 		expect(body).not.toMatch(/taze[^\n]*(\s-w\b|\s--write\b)/);
 	});
 
-	// vite and biome are pinned exactly, and taze skips locked ranges unless
+	// biome is pinned exactly, and taze skips locked ranges unless
 	// asked — without this the report silently omits the most stale dependency
 	// in the repository.
 	it("includes exact-pinned dependencies in the scan", () => {

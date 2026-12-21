@@ -5,7 +5,7 @@
 
 import { readFileSync } from "node:fs";
 import { parseEnv } from "node:util";
-import cloudflareConfig from "../cloudflare.config";
+import cloudflareConfig from "../cloudflare.config.ts";
 
 /** Every environment. Each one's name is also the `--mode` that selects it. */
 export const ENVIRONMENTS = ["dev", "staging", "production"] as const;

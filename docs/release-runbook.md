@@ -217,6 +217,18 @@ curl -sS https://<host>/api/health/ready
   running but its credentials or database are not.
 - `time` moving between calls proves you are not reading a cached response.
 
+Then open the site in a browser, with its console open:
+
+- **The page hydrates.** Click something that changes state: switch the theme,
+  then follow a link and come back. HTML on the screen proves nothing here.
+- **The console shows no errors**, on `/` and on every page the release changed.
+
+Nothing else would tell you. Types, tests and a health check cannot see a bundle
+that renders on the server but never hydrates: the page looks right and answers
+no click. Bundler bugs have shipped exactly that
+([rolldown#10228](https://github.com/rolldown/rolldown/issues/10228)), so do not
+skip this for a release that only updates dependencies.
+
 Then confirm what Cloudflare thinks is live, and watch real traffic:
 
 ```bash

@@ -45,8 +45,8 @@ jobs:
 
       # `taze.config.ts` sets mode `minor`, which is why the weekly bump job
       # never proposes a major and why nothing tracked them before this job.
-      # `-l` includes exact-pinned ranges — without it vite and biome, the two
-      # pinned exactly, are missing from the report entirely. The generous
+      # `-l` includes exact-pinned ranges — without it biome, the one
+      # pinned exactly, is missing from the report entirely. The generous
       # timeout and retries are not cosmetic: a resolution that gives up is
       # dropped from the output silently, and the report then under-reports.
       # `-a` is what makes that detectable — it emits up-to-date packages too,

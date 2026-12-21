@@ -22,8 +22,8 @@ import {
 	TableRow,
 } from "@/components/ui/table";
 import { ApiError, toApiError } from "@/core/errors";
-import type { Client, ClientCreateInput } from "@/db/client";
-import { clientsQueryOptions } from "./clients-query";
+import type { Client, ClientCreateInput, ClientListResponse } from "@/db/client";
+import { CLIENTS_QUERY_KEY, clientsQueryOptions } from "./clients-query";
 
 const API_BASE = "/api/clients";
 
@@ -105,17 +105,62 @@ function Field({ name, label, error, ...inputProps }: FieldProps) {
 	);
 }
 
-export function ClientsPage() {
+interface PageLinkProps {
+	/** The page it leads to; `null` when there is none that way. */
+	page: number | null;
+	children: string;
+}
+
+function PageLink({ page, children }: PageLinkProps) {
+	if (page === null) {
+		return (
+			<Button variant="outline" size="sm" disabled>
+				{children}
+			</Button>
+		);
+	}
+	return (
+		<Button variant="outline" size="sm" asChild>
+			<Link to="/clients" search={page > 1 ? { page } : {}}>
+				{children}
+			</Link>
+		</Button>
+	);
+}
+
+interface PagingProps {
+	page: number;
+	pagination: ClientListResponse["pagination"];
+}
+
+/** Nothing while every client fits on one page. A page past the end leads back to the last one. */
+function Paging({ page, pagination: { total, limit, hasMore } }: PagingProps) {
+	const lastPage = Math.max(1, Math.ceil(total / limit));
+	if (page === 1 && lastPage === 1) return null;
+	return (
+		<nav aria-label="Pages of clients" className="mt-4 flex items-center justify-between gap-4">
+			<PageLink page={page > 1 ? Math.min(page - 1, lastPage) : null}>Previous</PageLink>
+			<p className="text-sm text-muted-foreground">{`Page ${page} of ${lastPage}`}</p>
+			<PageLink page={hasMore ? page + 1 : null}>Next</PageLink>
+		</nav>
+	);
+}
+
+interface ClientsPageProps {
+	page: number;
+}
+
+export function ClientsPage({ page }: ClientsPageProps) {
 	const queryClient = useQueryClient();
 	const [dialogOpen, setDialogOpen] = useState(false);
 	const [editingClient, setEditingClient] = useState<Client | null>(null);
 
-	const { data, error } = useSuspenseQuery(clientsQueryOptions);
+	const { data, error } = useSuspenseQuery(clientsQueryOptions(page));
 
 	const createMutation = useMutation({
 		mutationFn: apiCreateClient,
 		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: clientsQueryOptions.queryKey });
+			void queryClient.invalidateQueries({ queryKey: CLIENTS_QUERY_KEY });
 			setDialogOpen(false);
 		},
 	});
@@ -123,7 +168,7 @@ export function ClientsPage() {
 	const updateMutation = useMutation({
 		mutationFn: apiUpdateClient,
 		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: clientsQueryOptions.queryKey });
+			void queryClient.invalidateQueries({ queryKey: CLIENTS_QUERY_KEY });
 			setEditingClient(null);
 			setDialogOpen(false);
 		},
@@ -132,7 +177,7 @@ export function ClientsPage() {
 	const deleteMutation = useMutation({
 		mutationFn: apiDeleteClient,
 		onSuccess: () => {
-			void queryClient.invalidateQueries({ queryKey: clientsQueryOptions.queryKey });
+			void queryClient.invalidateQueries({ queryKey: CLIENTS_QUERY_KEY });
 		},
 	});
 
@@ -240,7 +285,9 @@ export function ClientsPage() {
 						)}
 						{data.data.length === 0 ? (
 							<p className="py-8 text-center text-sm text-muted-foreground">
-								No clients yet. Add one to get started.
+								{data.pagination.total === 0
+									? "No clients yet. Add one to get started."
+									: "No clients on this page."}
 							</p>
 						) : (
 							<Table>
@@ -249,7 +296,9 @@ export function ClientsPage() {
 										<TableHead>Name</TableHead>
 										<TableHead>Surname</TableHead>
 										<TableHead>Email</TableHead>
-										<TableHead className="w-24" />
+										<TableHead className="w-24">
+											<span className="sr-only">Actions</span>
+										</TableHead>
 									</TableRow>
 								</TableHeader>
 								<TableBody>
@@ -260,12 +309,18 @@ export function ClientsPage() {
 											<TableCell>{client.email}</TableCell>
 											<TableCell className="text-right">
 												<div className="flex justify-end gap-1">
-													<Button variant="ghost" size="sm" onClick={() => openDialog(client)}>
+													<Button
+														variant="ghost"
+														size="sm"
+														aria-label={`Edit ${client.name} ${client.surname}`}
+														onClick={() => openDialog(client)}
+													>
 														<Pencil className="h-4 w-4" />
 													</Button>
 													<Button
 														variant="ghost"
 														size="sm"
+														aria-label={`Delete ${client.name} ${client.surname}`}
 														onClick={() => deleteMutation.mutate(client.id)}
 														disabled={deleteMutation.isPending}
 													>
@@ -278,6 +333,7 @@ export function ClientsPage() {
 								</TableBody>
 							</Table>
 						)}
+						<Paging page={page} pagination={data.pagination} />
 					</CardContent>
 				</Card>
 			</div>

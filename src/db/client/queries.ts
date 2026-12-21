@@ -19,7 +19,12 @@ export async function getClient(clientId: string): Promise<Client | null> {
 export async function getClients(params: PaginationRequest): Promise<ClientListResponse> {
 	const db = getDb();
 	const [data, countResult] = await Promise.all([
-		db.select().from(clients).limit(params.limit).offset(params.offset),
+		db
+			.select()
+			.from(clients)
+			.orderBy(clients.surname, clients.name, clients.id)
+			.limit(params.limit)
+			.offset(params.offset),
 		db.select({ total: count() }).from(clients),
 	]);
 	const total = countResult[0]?.total ?? 0;

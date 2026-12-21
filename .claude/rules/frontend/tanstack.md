@@ -44,9 +44,9 @@ export const getClientFn = createServerFn({ method: 'GET' })
 Follow `src/routes/clients.tsx` + `src/components/clients/clients-query.ts`:
 
 1. `queryOptions` next to the component, `queryFn` calling a server function and passing `signal`
-2. The route `loader` primes the cache: `await queryClient.query(clientsQueryOptions)`
-3. The component reads it with `useSuspenseQuery(clientsQueryOptions)` — not `Route.useLoaderData()`
-4. Mutations `void queryClient.invalidateQueries({ queryKey: clientsQueryOptions.queryKey })` in `onSuccess`: `void` because it never rejects and nothing waits for the refetch
+2. The route `loader` primes the cache: `await queryClient.query(clientsQueryOptions(page))`, the page coming from the URL through `validateSearch` and `loaderDeps`
+3. The component reads it with `useSuspenseQuery(clientsQueryOptions(page))` — not `Route.useLoaderData()`
+4. Mutations `void queryClient.invalidateQueries({ queryKey: CLIENTS_QUERY_KEY })` in `onSuccess`: `void` because it never rejects and nothing waits for the refetch
 
 SSR dehydration/hydration is wired once by `setupRouterSsrQueryIntegration` in `src/router.tsx`; don't hydrate by hand. One key prefix per domain (`['clients']`), so invalidating the prefix refreshes every query under it.
 

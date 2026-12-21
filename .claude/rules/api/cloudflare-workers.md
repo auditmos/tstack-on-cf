@@ -14,15 +14,15 @@ paths:
 
 ## Env Bindings
 
-- Run `pnpm cf-typegen` to generate types from wrangler.jsonc
-- Generates `Env` interface in `worker-configuration.d.ts`
+- Declare bindings in `cloudflare.config.ts`, then run `pnpm cf-typegen`
+- Generates the global `Env` and the runtime types in `.cloudflare/types/index.d.ts` (gitignored)
 - Access via `c.env` (Hono) — never `process.env`
 
 ## Secrets Management
 
 - Never hardcode secrets
 - Use `.dev.vars` for local dev (gitignored)
-- Remote secrets are set per wrangler env — follow `docs/release-runbook.md`
+- Remote secrets are set per deployed Worker — follow `docs/release-runbook.md`
 - Access same as env vars: `env.SECRET_NAME`
 
 ## Request Handling

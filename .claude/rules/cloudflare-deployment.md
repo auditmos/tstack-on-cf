@@ -1,6 +1,6 @@
 ---
 paths:
-  - "wrangler.jsonc"
+  - "cloudflare.config.ts"
   - "package.json"
   - "vite.config.ts"
   - ".github/workflows/**"
@@ -11,15 +11,15 @@ paths:
 
 ## Custom Domains vs Routes
 
-- Prefer `custom_domain: true` over `routes` with `zone_name` — custom domains auto-create DNS records and SSL certs; routes require manual DNS setup
-- Routes with `zone_name` need a pre-existing proxied DNS record or requests fail with `ERR_NAME_NOT_RESOLVED`
+- Prefer `domains` over `triggers.fetch()` with a `zone` — custom domains auto-create DNS records and SSL certs; routes require manual DNS setup
+- Routes need a pre-existing proxied DNS record or requests fail with `ERR_NAME_NOT_RESOLVED`
 
-```jsonc
+```ts
 // Good: auto-creates DNS + SSL
-"routes": [{ "pattern": "app.example.com", "custom_domain": true }]
+domains: ["app.example.com"],
 
 // Fragile: requires manual DNS record
-"routes": [{ "pattern": "app.example.com/*", "zone_name": "example.com" }]
+triggers: [triggers.fetch({ pattern: "app.example.com/*", zone: "example.com" })],
 ```
 
 ## HTTP→HTTPS Enforcement
@@ -32,27 +32,23 @@ paths:
 - Zone SSL/TLS encryption mode MUST be **Full** or **Full (strict)**, never Flexible
 - Flexible + any HTTPS redirect = infinite redirect loop
 
-## Vite Plugin Environments (`@cloudflare/vite-plugin`)
+## Environments Are Modes
 
-- The Vite plugin reads all env blocks from `wrangler.jsonc` and resolves bindings automatically
-- **`CLOUDFLARE_ENV`, not `--mode`, selects the env block.** Vite's `--mode` is a Vite concept the plugin does not read; a build that sets only the mode silently resolves to the top-level block — same bundle, but the dev Worker's name, the dev `vars`, and none of the env's routes. `wrangler deploy` then publishes it over the dev Worker and reports success
-- `CLOUDFLARE_ENV=<env>` bakes environment config (routes, bindings, worker name) into `dist/server/wrangler.json`
-- `wrangler deploy --env=''` deploys that pre-configured build — the env is already embedded by the plugin
-
-Verify before trusting a deploy — the failure mode is a green deploy of the wrong Worker, so check the name rather than the exit code:
-
-```bash
-CLOUDFLARE_ENV=staging vite build
-node -e "console.log(require('./dist/server/wrangler.json').name)"   # <app>-staging
-```
+- `cloudflare.config.ts` is the only Worker configuration; the project has no Wrangler. The Vite plugin fails a build that finds a `wrangler.jsonc` without it, and ignores one beside it
+- **`--mode` selects the Worker**: `dev`, `staging` or `prod`. The config returns one complete Worker per mode; nothing merges, so shared settings are spread from `shared` and `secrets`
+- **Never add a `production` case or a fallback Worker.** `production` is Vite's default for a build with no `--mode`; the config throws on it, so a forgotten mode fails instead of releasing production
+- `vite build --mode <mode>` writes the Worker and its mode to `.cloudflare/output/v1/`; `cf deploy --prebuilt --mode <mode>` ships that and refuses a build made in another mode
+- Build with `vite build`, not `cf build`: `cf` 1.2.0 rejects `--mode` for TanStack Start ("does not currently support `--mode`")
+- Keep the `undefined` case: `cf` API commands evaluate the config without a mode, and a throw there stops them
 
 ## Deploy Script Pattern
 
 ```jsonc
-// CLOUDFLARE_ENV picks the wrangler env; --mode stays for Vite's own .env files
-"build:staging": "CLOUDFLARE_ENV=staging vite build --mode staging",
-"deploy:staging": "pnpm run build:staging && wrangler deploy --env=''"
+"build:staging": "vite build --mode staging",
+"deploy:staging": "pnpm run build:staging && cf deploy --prebuilt --mode staging"
 ```
+
+Check a release without credentials or an upload by adding `--dry-run` to the `cf deploy`.
 
 ## Debugging "Too Many Redirects"
 

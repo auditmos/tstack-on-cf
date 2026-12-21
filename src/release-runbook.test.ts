@@ -1,5 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { SECRET_NAMES } from "@/core/unhandled-error";
+import config from "../cloudflare.config";
 
 const ROOT = resolve(__dirname, "..");
 const RUNBOOK = "docs/release-runbook.md";
@@ -15,14 +17,6 @@ function releasableEnvironments(): string[] {
 		.map((name) => /^deploy(?::(.+))?$/.exec(name)?.[1] ?? (name === "deploy" ? "dev" : null))
 		.filter((env): env is string => env !== null)
 		.sort();
-}
-
-function requiredSecrets(): string[] {
-	const raw = read("wrangler.jsonc")
-		.replace(/\/\*[\s\S]*?\*\//g, "")
-		.replace(/\/\/.*/g, "");
-	const config = JSON.parse(raw) as { secrets?: { required?: string[] } };
-	return config.secrets?.required ?? [];
 }
 
 /** Body of the `###` section whose heading names `env`, up to the next heading. */
@@ -90,17 +84,20 @@ describe("manual gates are recorded as decisions", () => {
 // read this file in three months. Naming the command is the whole point.
 describe("recovery and staged rollout name their commands", () => {
 	const runbook = read(RUNBOOK);
+	const section = (heading: string) =>
+		runbook.split(`\n## ${heading}\n`)[1]?.split("\n## ")[0] ?? "";
 
 	it("documents rollback with the command that performs it", () => {
-		expect(runbook).toContain("wrangler rollback");
+		expect(section("Rolling back")).toContain("cf workers deployments create");
 	});
 
 	it("documents gradual rollout with the command that performs it", () => {
-		expect(runbook).toContain("wrangler versions deploy");
+		const rollout = section("Shipping to a fraction of traffic first");
+		expect(rollout).toContain("cf workers deployments create");
 	});
 
 	it("documents uploading a version without releasing it", () => {
-		expect(runbook).toContain("wrangler versions upload");
+		expect(runbook).toContain("cf workers versions create");
 	});
 });
 
@@ -111,10 +108,10 @@ describe("deploy-time secret validation", () => {
 	const runbook = read(RUNBOOK);
 
 	it("names the declaration that drives the check", () => {
-		expect(runbook).toMatch(/secrets\.required|"required"/);
+		expect(runbook).toMatch(/bindings\.secret\(\)/);
 	});
 
-	it.each(requiredSecrets())("names %s", (secret) => {
+	it.each(SECRET_NAMES)("names %s", (secret) => {
 		expect(runbook).toContain(secret);
 	});
 
@@ -143,5 +140,19 @@ describe("every pnpm command the runbook prints is real", () => {
 
 	it.each(invoked)("%s is a script in the manifest", (name) => {
 		expect(scripts).toContain(name);
+	});
+});
+
+// `cf` names a Worker in full where Wrangler derived it from `--env`, so a
+// renamed Worker leaves these commands pointing at one that does not exist.
+describe("every Worker the docs name is one the config deploys", () => {
+	const names = ["dev", "staging", "prod"].map(
+		(mode) => config({ mode, isPreview: false }).worker.name,
+	);
+
+	it.each([RUNBOOK, "README.md"])("in %s", (file) => {
+		const named = [...read(file).matchAll(/--worker (\S+)/g)].map((m) => m[1]);
+		expect(named.length).toBeGreaterThan(0);
+		for (const name of named) expect(names).toContain(name);
 	});
 });

@@ -15,10 +15,14 @@ count.txt
 .env.*
 !.env.example
 
-# wrangler vars
-.dev.vars
+# Worker secrets
+.dev.vars*
+!.dev.vars.example
 .staging.vars
 .production.vars
+
+# cf build output, generated types and local state (.wrangler/ is from before cf)
+.cloudflare/
 .wrangler/
 
 # Codex CLI local state

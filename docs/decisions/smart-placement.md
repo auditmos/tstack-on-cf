@@ -1,10 +1,10 @@
 # Decision: Smart Placement ships off
 
-**Status:** accepted · **Applies to:** `wrangler.jsonc`
+**Status:** accepted · **Applies to:** `cloudflare.config.ts`
 
 ## Decision
 
-Smart Placement is present in `wrangler.jsonc` as a commented block and is not
+Smart Placement is present in `cloudflare.config.ts` as a commented line and is not
 enabled. Turning it on is a deliberate act by the person cloning this template,
 taken after measuring, not a default they inherit.
 
@@ -44,15 +44,16 @@ If you have one round trip per request, this setting has nothing to optimise.
 
 ## How to enable
 
-Uncomment the block in `wrangler.jsonc`:
+Uncomment the line in `shared` in `cloudflare.config.ts`, or copy it into one
+mode's `worker`:
 
-```jsonc
-"placement": { "mode": "smart" }
+```ts
+placement: { mode: "smart" },
 ```
 
 If you already know where your back-end is, an explicit hint beats inference —
-`"placement": { "region": "aws:us-east-1" }` for a cloud region, or
-`"placement": { "host": "db.example.com:5432" }` for infrastructure elsewhere.
+`placement: { region: "aws:us-east-1" }` for a cloud region, or
+`placement: { host: "db.example.com:5432" }` for infrastructure elsewhere.
 
 Enable it in **one environment first** — staging — not everywhere at once.
 

@@ -25,6 +25,7 @@ TanStack Start frontend + Hono API backend on Cloudflare Workers.
 - `src/hono/api/` — endpoints: thin handlers that `unwrap` a service's result
 - `src/hono/services/` — business logic, returns `Result<T>`
 - `src/hono/middleware/` — Hono middleware, incl. `onErrorHandler`, the one error renderer, and `catchNonError`, which hands it a thrown value that is not an `Error`
+- `cloudflare.config.ts` — Worker configuration, one Worker per `--mode` (`dev`, `staging`, `prod`)
 - `src/server.ts` — custom CF Workers entry (routes `/api/*` → Hono, rest → TanStack)
 - `src/start.tsx` — `createStart` options: `defaultSsr`, the global function middleware `serverFnErrors` (every server function's error boundary) and the serialization adapter `appErrorAdapter` (an `AppError` reaches the browser whole), both from `src/core/middleware/server-fn-errors.ts`
 - `src/integrations/tanstack-query/` — query client setup (`src/router.tsx` provides it and wires SSR hydration)
@@ -34,12 +35,13 @@ TanStack Start frontend + Hono API backend on Cloudflare Workers.
 
 ```bash
 pnpm dev                  # dev server (port 3000)
-pnpm build                # production build
-pnpm serve                # preview production build
-pnpm run deploy           # build + wrangler deploy (bare `pnpm deploy` is pnpm's own command)
+pnpm build                # optimised build of the dev Worker
+pnpm serve                # preview the last build
+pnpm run deploy           # build + cf deploy (bare `pnpm deploy` is pnpm's own command)
 pnpm test                 # run all tests
 pnpm test:watch           # watch mode
 pnpm test:coverage        # with coverage
+pnpm cf-typegen           # Env + runtime types from cloudflare.config.ts (gitignored; run once per checkout)
 pnpm types                # type-check (tsc --noEmit)
 pnpm lint                 # biome check
 pnpm lint:fix             # biome auto-fix
@@ -84,7 +86,7 @@ Run manually before declaring done:
 - Vitest with globals enabled — no need to import `describe`/`it`/`expect`
 - Path alias `@` resolves to `src/`
 - Route files (`src/routes/**`) are excluded from test discovery
-- The filename picks the runtime, all from `pnpm test`: `*.worker.test.ts` runs inside the real Workers runtime with `wrangler.jsonc` bindings via `cloudflare:test`, `*.test.tsx` renders under jsdom with Testing Library, everything else runs in Node
+- The filename picks the runtime, all from `pnpm test`: `*.worker.test.ts` runs inside the real Workers runtime with `cloudflare.config.ts` bindings via `cloudflare:test`, `*.test.tsx` renders under jsdom with Testing Library, everything else runs in Node
 - Browser APIs jsdom lacks are stubbed in `src/dom-shims.ts` — add to it rather than mocking per test
 </important>
 

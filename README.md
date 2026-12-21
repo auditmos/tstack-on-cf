@@ -12,7 +12,7 @@ Use it as the starting point for your next project — clone it, rename it, wire
 
 1. Click **Use this template** on GitHub (or `gh repo create --template`).
 2. `pnpm install`.
-3. `pnpm run init-project` — prompts for a kebab-case project name, renames `wrangler.jsonc` + `package.json`, and fans out `.env.example` → `.env` and `.dev.vars.example` → `.dev.vars` / `.staging.vars` / `.production.vars`. Idempotent — re-runnable, never overwrites filled-in files. The script's "Next steps" output lists every field that still needs a value.
+3. `pnpm run init-project` — prompts for a kebab-case project name, renames the project in `cloudflare.config.ts` + `package.json`, and fans out `.env.example` → `.env` and `.dev.vars.example` → `.dev.vars` / `.staging.vars` / `.production.vars`. Idempotent — re-runnable, never overwrites filled-in files. The script's "Next steps" output lists every field that still needs a value.
 4. Provision a Neon database and fill `DATABASE_HOST/USERNAME/PASSWORD` in `.dev.vars` (and the staging / production variants when you deploy them).
 5. Run `pnpm cf-typegen && pnpm db:migrate:dev && pnpm dev`.
 6. *(Optional, when you're done with the demo)* delete `src/db/client/` and `src/hono/api/clients.ts`. Then start modelling your own domain.
@@ -36,7 +36,7 @@ Delete the `*.test.ts` files beside them too. After deleting, also drop the matc
 ## Why this template
 
 - **Edge-first** — single `src/server.ts` entrypoint that routes `/api/*` to Hono and everything else to TanStack Start, all running on Cloudflare Workers.
-- **Type-safe end-to-end** — strict TypeScript, Zod at every boundary, Drizzle-inferred DB types, typed Cloudflare `Env` via `wrangler types`.
+- **Type-safe end-to-end** — strict TypeScript, Zod at every boundary, Drizzle-inferred DB types, typed Cloudflare `Env` inferred from `cloudflare.config.ts`.
 - **Deep modules** — domain-oriented layout (`src/db/{domain}/`, `src/hono/api/{name}.ts`) with narrow public APIs. See `.claude/rules/deep-modules.md`.
 - **Batteries included** — error infrastructure, Neon + Drizzle migrations, Shadcn/UI, TanStack Query SSR hydration, Vitest, Biome, knip, semantic-release, taze.
 - **Agent-friendly** — project rules in `.claude/rules/` activate automatically based on the files you touch.
@@ -67,14 +67,14 @@ The app runs on http://localhost:3000. API endpoints are served under `/api/*`.
 | Script | Purpose |
 |--------|---------|
 | `pnpm dev` | Dev server on port 3000 (Vite + Cloudflare plugin) |
-| `pnpm build` | Production build |
-| `pnpm budget` | Check per-route Brotli limits after the production build |
-| `pnpm serve` | Preview the production build locally |
-| `pnpm build:{staging,production}` | Build for a specific env (bakes env config via `CLOUDFLARE_ENV=<env>`) |
+| `pnpm build` | Optimised build of the `dev` Worker |
+| `pnpm budget` | Check per-route Brotli limits after a build |
+| `pnpm serve` | Preview the last build locally |
+| `pnpm build:{staging,production}` | Build for a specific env (`--mode staging` / `--mode prod` picks the Worker in `cloudflare.config.ts`) |
 | `pnpm run deploy` | Build and deploy to the default (`dev`) Cloudflare Workers config — needs `pnpm run`, as bare `deploy` is pnpm's own workspace command |
-| `pnpm deploy:staging` | Build with `CLOUDFLARE_ENV=staging` and deploy the pre-configured worker |
-| `pnpm deploy:production` | Build with `CLOUDFLARE_ENV=production` and deploy the pre-configured worker |
-| `pnpm cf-typegen` | Generate `Env` types from `wrangler.jsonc` |
+| `pnpm deploy:staging` | Build the staging Worker and deploy that build with `cf` |
+| `pnpm deploy:production` | Build the production Worker and deploy that build with `cf` |
+| `pnpm cf-typegen` | Generate `Env` and the runtime types from `cloudflare.config.ts` (gitignored — run it once per checkout) |
 | `pnpm test` / `pnpm test:watch` / `pnpm test:coverage` | Vitest |
 | `pnpm types` | `tsc --noEmit` type-check |
 | `pnpm lint` / `pnpm lint:fix` | Biome check / auto-fix |
@@ -158,39 +158,53 @@ Path alias `@/*` resolves to `src/*`.
 
 ## Cloudflare Integration
 
-### `wrangler.jsonc`
+### `cloudflare.config.ts`
 
-```jsonc
-{
-  "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "tanstack-start-app",
-  "compatibility_date": "2026-11-17",
-  "compatibility_flags": ["nodejs_compat"],
-  "main": "./src/server.ts",
-  "vars": {
-    "CLOUDFLARE_ENV": "dev"
-  },
-  "secrets": {
-    "required": ["DATABASE_HOST", "DATABASE_USERNAME", "DATABASE_PASSWORD"]
-  },
-  "upload_source_maps": true,
-  "workers_dev": true,
-  "preview_urls": true
-}
+```ts
+import { bindings, defineConfig } from "cf/config";
+
+const secrets = {
+	DATABASE_HOST: bindings.secret(),
+	DATABASE_USERNAME: bindings.secret(),
+	DATABASE_PASSWORD: bindings.secret(),
+};
+
+const shared = {
+	compatibilityDate: "2026-11-17",
+	compatibilityFlags: ["nodejs_compat"],
+	entrypoint: "./src/server.ts",
+	// …observability
+};
+
+export default defineConfig(({ mode }) => {
+	switch (mode) {
+		// …
+		case "dev":
+			return {
+				worker: {
+					...shared,
+					name: "tanstack-start-app",
+					workersDev: true,
+					previewUrls: true,
+					env: { CLOUDFLARE_ENV: bindings.text("dev"), ...secrets },
+				},
+			};
+		// …"staging" and "prod" return their own Worker the same way
+	}
+});
 ```
 
-`DATABASE_HOST`, `DATABASE_USERNAME`, and `DATABASE_PASSWORD` are **secrets**, not plain `vars` — they reach the Worker via `.dev.vars` locally and `wrangler secret put` in deployed environments (see [Secrets & Environments](#secrets--environments)). The `secrets.required` block is the single source of truth for their names: `wrangler types` emits them on `Env` from that declaration rather than inferring them from `.dev.vars`, so type generation produces identical output on a fresh checkout with no secrets file. It also constrains which keys local dev loads, and makes `wrangler deploy` fail with a named list when one was never set on the Worker.
+The build evaluates this file for one `--mode` and gets one complete Worker, so nothing is inherited behind your back: what the environments share is spread from `shared` and `secrets`. A build without a mode is an error rather than a guess — Vite calls it `production`, which is why the production Worker's mode is `prod`.
 
-`secrets` is **not** inherited by `env` blocks — repeat the same block inside `env.staging` and `env.production`.
+`DATABASE_HOST`, `DATABASE_USERNAME`, and `DATABASE_PASSWORD` are **secrets**: they reach the Worker via `.dev.vars` locally and as Worker secrets once deployed (see [Secrets & Environments](#secrets--environments)). `secrets` is the single source of truth for their names. `Env` is inferred from it, so types come out the same on a fresh checkout with no secrets file, and `cf deploy` fails with a named list when one was never set on the Worker.
 
-- Use `wrangler.jsonc` (not `.toml`) for configuration.
-- Prefer `custom_domain: true` over routes with `zone_name` — see `.claude/rules/cloudflare-deployment.md`.
-- Run `pnpm cf-typegen` whenever you add bindings to regenerate `worker-configuration.d.ts`.
+- There is no Wrangler here. Do not add a `wrangler.jsonc`: nothing reads one beside this file, and a build that finds only a `wrangler.jsonc` fails.
+- Prefer `domains` over `triggers.fetch()` routes — see `.claude/rules/cloudflare-deployment.md`.
+- Run `pnpm cf-typegen` whenever you add bindings. `pnpm dev` and every build do it too.
 
-`upload_source_maps` is on, and inherited by every environment. Observability is
-already enabled above; without source maps the traces it collects point at
-minified output, which is the expensive half of the feature paying for the
-useless half.
+Every build includes source maps and `cf deploy` uploads them. Observability is
+already enabled above; without them the traces it collects would point at
+minified output.
 
 #### Reachability per environment
 
@@ -199,20 +213,20 @@ where an environment answers before you deploy it — not after.
 
 | Environment | `workers.dev` URL | Preview URLs | Custom domain |
 | ----------- | ----------------- | ------------ | ------------- |
-| `dev` (top level) | on | on | — |
+| `dev` | on | on | — |
 | `staging` | on | on | commented placeholder |
 | `production` | **off** | **off** | commented placeholder |
 
 Production is deliberately unreachable until you fill in its custom domain. The
 demo API is public unauthenticated CRUD (see [Security posture](#security-posture))
 and a `workers.dev` URL is guessable, so the template will not put that
-combination on the internet for you. Uncomment the `routes` line in
-`env.production`, or set `workers_dev` back to `true` if you actually want the
+combination on the internet for you. Uncomment the `domains` line in the
+`prod` case, or set `workersDev` back to `true` if you actually want the
 subdomain.
 
 #### Smart Placement
 
-Present in `wrangler.jsonc`, commented out. It moves your Worker's execution
+Present in `cloudflare.config.ts`, commented out. It moves your Worker's execution
 towards your database instead of towards your users, which pays off only for a
 specific shape of application. [The decision record](docs/decisions/smart-placement.md)
 covers when to enable it and how to measure whether it helped — the config
@@ -254,29 +268,29 @@ Secrets live in per-environment `.vars` files, never committed:
 
 ```bash
 # .dev.vars
-CLOUDFLARE_ENV=dev
 DATABASE_HOST="ep-xxx.region.aws.neon.tech/neondb?sslmode=require"
 DATABASE_USERNAME="neondb_owner"
 DATABASE_PASSWORD="npg_xxx"
 ```
 
-For staging/production, create `.staging.vars` / `.production.vars` for local DB tooling (Drizzle migrations, etc.), and push the same keys to Cloudflare as secrets:
+For staging/production, create `.staging.vars` / `.production.vars` with the same three keys. The local DB tooling (Drizzle migrations, etc.) reads them, and the first deploy of each environment uploads them as the Worker's secrets:
 
 ```bash
-wrangler secret put DATABASE_HOST       --env staging
-wrangler secret put DATABASE_USERNAME   --env staging
-wrangler secret put DATABASE_PASSWORD   --env staging
-
-wrangler secret put DATABASE_HOST       --env production
-wrangler secret put DATABASE_USERNAME   --env production
-wrangler secret put DATABASE_PASSWORD   --env production
+pnpm run build:staging
+pnpm exec cf deploy --prebuilt --mode staging --secrets-file .staging.vars
 ```
 
-Never commit `DATABASE_*` values to `wrangler.jsonc` — they belong in secrets, not `vars`.
+Every key in the file becomes a secret, so keep anything else out of it. After that, `pnpm deploy:staging` keeps what is set, and a single secret is changed by name:
+
+```bash
+pnpm exec cf workers secrets update DATABASE_PASSWORD --worker tanstack-start-app-staging --type secret_text
+```
+
+Never write `DATABASE_*` values into `cloudflare.config.ts` — it declares their names, with `bindings.secret()`.
 
 **Store every secret as its raw value, never percent-encoded.** The app encodes `DATABASE_USERNAME` and `DATABASE_PASSWORD` itself when it builds the connection string (`connectionString` in `src/db/connection-string.ts`, used by the Worker, `scripts/seed.ts` and the drizzle configs), so a password with `/`, `#`, `?`, `%`, `@` or a space works as it is. `DATABASE_HOST` goes in as it is, database name and query included.
 
-> **Before deploying this change** (#51): check every environment for a username or password stored percent-encoded as a workaround, such as `p%2Fw` stored for a password whose middle character is a slash. It is now read as the literal characters `%2F` and no longer authenticates. Look for a `%` followed by two hex digits in your `.dev.vars`, `.staging.vars` and `.production.vars` and wherever you keep the values you passed to `wrangler secret put` (Cloudflare will not show a secret back), and store the raw value instead.
+> **Before deploying this change** (#51): check every environment for a username or password stored percent-encoded as a workaround, such as `p%2Fw` stored for a password whose middle character is a slash. It is now read as the literal characters `%2F` and no longer authenticates. Look for a `%` followed by two hex digits in your `.dev.vars`, `.staging.vars` and `.production.vars` and wherever you keep the values you uploaded as Worker secrets (Cloudflare will not show a secret back), and store the raw value instead.
 
 Invalid settings (an empty or unset value, or ones that make no valid connection string) fail at the first database use with an error that names the three variables and holds no value: `/api/health/live` still answers 200, `/api/health/ready` answers 503 `disconnected`, and a route that queries answers the generic 500. Logs redact each secret of 8+ characters both raw and percent-encoded, and a failed query's parameters.
 
@@ -599,7 +613,7 @@ theme provider reads. `src/components/theme/theme.test.tsx` is the worked
 example: it opens the theme menu by keyboard and asserts the document actually
 darkens.
 
-Name a file `*.worker.test.ts` and it runs inside the real Workers runtime with the bindings from `wrangler.jsonc`, reachable through `cloudflare:test`:
+Name a file `*.worker.test.ts` and it runs inside the real Workers runtime with the bindings from `cloudflare.config.ts`, reachable through `cloudflare:test`:
 
 ```ts
 import { env, SELF } from "cloudflare:test";

@@ -33,7 +33,7 @@ DATABASE_USERNAME="neondb_owner"
 DATABASE_PASSWORD="npg_xxx"
 ```
 
-Locally from `.dev.vars`; remote values are set per wrangler env (`docs/release-runbook.md`). Store them **raw**, never percent-encoded: a `/` or `#` in the password is fine as it is, and `%2F` would be read as the three characters `%2F`.
+Locally from `.dev.vars`; remote values are set per deployed Worker (`docs/release-runbook.md`). Store them **raw**, never percent-encoded: a `/` or `#` in the password is fine as it is, and `%2F` would be read as the three characters `%2F`.
 
 ## Seeds
 

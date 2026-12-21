@@ -14,7 +14,7 @@ import { ENV_TEMPLATES, fanoutEnv, ORIGINAL_WORKER_NAME, renameProject } from ".
 
 const ROOT = resolve(__dirname, "..");
 
-// Runs against the fixed original name, not whatever wrangler.jsonc says now,
+// Runs against the fixed original name, not whatever cloudflare.config.ts says now,
 // so it holds in the template and in every project initialised from it: in the
 // template it proves the rename reaches every mention, and in a derived project
 // the script is the only file left naming the template.

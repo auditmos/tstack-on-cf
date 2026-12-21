@@ -17,8 +17,8 @@ const ROOT = resolve(__dirname, "..");
 const WORKFLOW = resolve(ROOT, ".github", "workflows", "compat-date.yml");
 const body = readFileSync(WORKFLOW, "utf8");
 
-const CHECK_STEP = "Inspect & bump compatibility_date";
-const DATE = /("compatibility_date"\s*:\s*)"([^"]+)"/;
+const CHECK_STEP = "Inspect & bump compatibilityDate";
+const DATE = /(compatibilityDate:\s*)"([^"]+)"/;
 const STALE = "2025-01-01";
 
 /** The workflow's steps, each as its own block of text, in the order they run. */
@@ -49,7 +49,7 @@ function runBlock(step: string): string {
 function launchedRuntimeDates(): Record<string, string> {
 	const from = (dir: string) => createRequire(join(realpathSync(dir), "package.json"));
 	const dates: Record<string, string> = {};
-	for (const tool of ["wrangler", "@cloudflare/vite-plugin", "@cloudflare/vitest-plugin"]) {
+	for (const tool of ["cf", "@cloudflare/vite-plugin", "@cloudflare/vitest-plugin"]) {
 		const entry = realpathSync(from(join(ROOT, "node_modules", tool)).resolve("miniflare"));
 		const marker = "/node_modules/miniflare/";
 		const miniflare = entry.slice(0, entry.lastIndexOf(marker) + marker.length - 1);
@@ -65,7 +65,7 @@ const checkouts: string[] = [];
 function checkoutAt(date: string): string {
 	const dir = mkdtempSync(join(tmpdir(), "compat-date-"));
 	checkouts.push(dir);
-	for (const file of ["wrangler.jsonc", "README.md"]) {
+	for (const file of ["cloudflare.config.ts", "README.md"]) {
 		const text = readFileSync(join(ROOT, file), "utf8").replace(DATE, `$1"${date}"`);
 		writeFileSync(join(dir, file), text);
 	}
@@ -98,7 +98,7 @@ function runCheck(dir: string) {
 		status: result.status,
 		stderr: result.stderr,
 		output: readFileSync(output, "utf8"),
-		wrangler: dateIn("wrangler.jsonc"),
+		config: dateIn("cloudflare.config.ts"),
 		readme: dateIn("README.md"),
 	};
 }
@@ -119,17 +119,17 @@ describe("compat-date workflow", () => {
 
 		expect(run.status, run.stderr).toBe(0);
 		expect(run.output).toMatch(/^bump=true$/m);
-		expect(run.wrangler > STALE).toBe(true);
-		expect(run.readme).toBe(run.wrangler);
+		expect(run.config > STALE).toBe(true);
+		expect(run.readme).toBe(run.config);
 		for (const [tool, supported] of Object.entries(launchedRuntimeDates())) {
 			expect(
-				run.wrangler <= supported,
-				`bumped to ${run.wrangler}; ${tool}'s workerd supports up to ${supported}`,
+				run.config <= supported,
+				`bumped to ${run.config}; ${tool}'s workerd supports up to ${supported}`,
 			).toBe(true);
 		}
 	});
 
-	// Nothing newer is available until wrangler moves, and a red scheduled run
+	// Nothing newer is available until the Cloudflare packages move, and a red scheduled run
 	// is the signal that says so; a pull request would change nothing.
 	it("fails without editing anything when the installed workerd supports nothing newer", () => {
 		const dir = checkoutAt(STALE);
@@ -139,9 +139,9 @@ describe("compat-date workflow", () => {
 
 		expect(run.status).not.toBe(0);
 		expect(run.stderr).toMatch(`supports up to ${STALE}`);
-		expect(run.stderr).toMatch(/Update wrangler/);
+		expect(run.stderr).toMatch(/Update cf/);
 		expect(run.output).not.toMatch(/^bump=true$/m);
-		expect(run.wrangler).toBe(STALE);
+		expect(run.config).toBe(STALE);
 		expect(run.readme).toBe(STALE);
 	});
 
@@ -154,7 +154,7 @@ describe("compat-date workflow", () => {
 		expect(run.status).not.toBe(0);
 		expect(run.stderr).toMatch(/No installed workerd/);
 		expect(run.output).not.toMatch(/^bump=true$/m);
-		expect(run.wrangler).toBe(STALE);
+		expect(run.config).toBe(STALE);
 	});
 
 	// The check reads the installed workerd, so in a fresh CI checkout it needs

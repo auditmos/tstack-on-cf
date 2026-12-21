@@ -48,8 +48,9 @@ export function startupAssets(manifest: Manifest, routes: StartRoutes, routeId: 
 }
 
 async function main() {
-	const clientDir = resolve("dist/client");
-	const serverAssets = resolve("dist/server/assets");
+	const worker = resolve(".cloudflare/output/v1/workers/default");
+	const clientDir = join(worker, "assets");
+	const serverAssets = join(worker, "bundle/assets");
 	const manifest: Manifest = JSON.parse(
 		readFileSync(join(clientDir, ".vite/manifest.json"), "utf8"),
 	);

@@ -121,7 +121,7 @@
 			"!**/.wrangler",
 			"!**/.cache",
 			"!**/*.tsbuildinfo",
-			"!**/worker-configuration.d.ts",
+			"!**/.cloudflare",
 			"!**/routeTree.gen.ts",
 			"!src/db/migrations",
 			"!.claude/settings.json",

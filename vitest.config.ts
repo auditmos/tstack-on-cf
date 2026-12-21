@@ -61,13 +61,13 @@ export default defineConfig({
 					exclude: ["src/routes/**"],
 				},
 			},
-			// The real thing: workerd, the bindings from wrangler.jsonc, and the
+			// The real thing: workerd, the bindings from cloudflare.config.ts, and the
 			// entry point that actually gets deployed.
 			{
 				plugins: [
 					stubAppEntry(),
 					cloudflareTest({
-						wrangler: { configPath: "./wrangler.jsonc" },
+						config: true,
 						miniflare: {
 							// The Worker's secrets are real credentials, so tests get
 							// syntactically valid stand-ins instead: enough for the Neon

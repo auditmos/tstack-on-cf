@@ -4,29 +4,29 @@ import { resolve } from "node:path";
 const ROOT = resolve(__dirname, "..");
 const readme = readFileSync(resolve(ROOT, "README.md"), "utf8");
 
-function stripJsonc(raw: string): string {
-	return raw.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*/g, "");
-}
+describe("README cloudflare.config.ts snippet", () => {
+	const section = readme.slice(readme.indexOf("### `cloudflare.config.ts`"));
+	const snippet = section.match(/```ts\n([\s\S]*?)```/)?.[1] ?? "";
+	const codeLines = (text: string) =>
+		text
+			.split("\n")
+			.map((line) => line.trim())
+			.filter((line) => line !== "" && !line.startsWith("//"));
+	const actual = codeLines(readFileSync(resolve(ROOT, "cloudflare.config.ts"), "utf8"));
 
-/** The first fenced jsonc block following the given heading text. */
-function fencedJsoncAfter(heading: string): Record<string, unknown> {
-	const section = readme.slice(readme.indexOf(heading));
-	const block = section.match(/```jsonc\n([\s\S]*?)```/)?.[1];
-	if (!block) throw new Error(`no jsonc block after heading: ${heading}`);
-	return JSON.parse(stripJsonc(block)) as Record<string, unknown>;
-}
-
-describe("README wrangler.jsonc snippet", () => {
-	const documented = fencedJsoncAfter("### `wrangler.jsonc`");
-	const actual = JSON.parse(
-		stripJsonc(readFileSync(resolve(ROOT, "wrangler.jsonc"), "utf8")),
-	) as Record<string, unknown>;
-
-	// The snippet is an excerpt, so it may omit keys — but every key it does
-	// show has to match the real file. Omission is fine; drift is not.
-	it.each(Object.keys(documented))("documents %s with the configured value", (key) => {
-		expect(actual[key]).toBeDefined();
-		expect(documented[key]).toEqual(actual[key]);
+	// The snippet is an excerpt, so it may omit lines — but every line it does
+	// show has to be in the real file, in the same order. Drift is not fine.
+	it("shows only lines the file has, in the file's order", () => {
+		const shown = codeLines(snippet);
+		expect(shown.length).toBeGreaterThan(0);
+		let from = 0;
+		for (const line of shown) {
+			const at = actual.indexOf(line, from);
+			expect(at, `not in cloudflare.config.ts from line ${from}: ${line}`).toBeGreaterThanOrEqual(
+				0,
+			);
+			from = at + 1;
+		}
 	});
 });
 
@@ -52,13 +52,13 @@ describe("README licence claim", () => {
 	});
 });
 
-// The snippet invariant only holds if whatever edits wrangler.jsonc also edits
-// the README. The compat-date bot rewrites compatibility_date, so without this
+// The snippet invariant only holds if whatever edits cloudflare.config.ts also
+// edits the README. The compat-date bot rewrites compatibilityDate, so without this
 // it would open a pull request that fails the very test above.
 describe("compat-date bot keeps the README snippet in step", () => {
 	const workflow = readFileSync(resolve(ROOT, ".github", "workflows", "compat-date.yml"), "utf8");
 
-	it("rewrites README.md alongside wrangler.jsonc", () => {
+	it("rewrites README.md alongside cloudflare.config.ts", () => {
 		expect(workflow).toMatch(/README\.md/);
 	});
 });

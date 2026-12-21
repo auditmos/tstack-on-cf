@@ -60,18 +60,13 @@ describe("CI workflow", () => {
 		expect(peers).toBeLessThan(commands.indexOf("pnpm run build"));
 	});
 
-	// The pre-push hook regenerates worker-configuration.d.ts but cannot stop
-	// a push that leaves it stale, and every later step checks against the
-	// committed file. Regenerating and diffing is the only way CI can tell.
-	it("fails when the committed worker types differ from a fresh typegen, before linting", () => {
+	// The types are gitignored, so without this step a checkout has no `Env` at
+	// all and every later check fails for the wrong reason.
+	it("generates the worker types after install and before type-checking", () => {
 		const commands = runCommands(CI_WORKFLOW);
-		const drift = commands.findIndex(
-			(command) =>
-				command.includes("pnpm run cf-typegen") &&
-				command.includes("git diff --exit-code worker-configuration.d.ts"),
-		);
-		expect(drift).toBeGreaterThan(commands.indexOf("pnpm install --frozen-lockfile"));
-		expect(drift).toBeLessThan(commands.indexOf("pnpm run lint:ci"));
+		const typegen = commands.indexOf("pnpm run cf-typegen");
+		expect(typegen).toBeGreaterThan(commands.indexOf("pnpm install --frozen-lockfile"));
+		expect(typegen).toBeLessThan(commands.indexOf("pnpm run types"));
 	});
 });
 
@@ -109,10 +104,9 @@ describe("weekly deps job", () => {
 		expect(commands.indexOf("pnpm peers check")).toBeGreaterThan(commands.indexOf(REFRESH));
 	});
 
-	// CI diffs the committed worker types against a fresh typegen, and the
-	// output tracks the wrangler version. A PR that bumps wrangler without
-	// regenerating would fail that check every week.
-	it("regenerates the worker types for the bumped wrangler before type-checking", () => {
+	// The runtime types track the installed cf version, so types generated before
+	// the bump would check the code against the runtime being replaced.
+	it("generates the worker types from the bumped packages before type-checking", () => {
 		const commands = runCommands(DEPS_WORKFLOW);
 		const typegen = commands.indexOf("pnpm run cf-typegen");
 		expect(typegen).toBeGreaterThan(commands.indexOf(REFRESH));

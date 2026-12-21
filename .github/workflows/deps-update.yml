@@ -49,8 +49,7 @@ jobs:
       - name: Peer dependencies
         run: pnpm peers check
 
-      # CI diffs worker-configuration.d.ts against a fresh typegen, and the
-      # output follows the wrangler version, so commit it regenerated.
+      # After the bump: the runtime types follow the installed cf version.
       - name: Generate Worker types
         run: pnpm run cf-typegen
 
@@ -84,7 +83,7 @@ jobs:
 
             Validated by this job before opening the PR:
             - `pnpm peers check`
-            - `pnpm cf-typegen` (committed with the bumps)
+            - `pnpm cf-typegen`
             - `pnpm lint:ci`
             - `pnpm types`
             - `pnpm test`

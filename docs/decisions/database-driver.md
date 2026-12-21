@@ -1,6 +1,6 @@
 # Decision: keep the fetch-based Neon driver, not Hyperdrive
 
-**Status:** accepted · **Applies to:** `src/db/setup.ts`, `wrangler.jsonc`
+**Status:** accepted · **Applies to:** `src/db/setup.ts`, `cloudflare.config.ts`
 
 ## Decision
 
@@ -49,8 +49,8 @@ template:
 ## How to switch
 
 1. Create a Hyperdrive configuration pointing at your connection string, and add
-   the binding to `wrangler.jsonc` — in the top-level block *and* in each `env`
-   block, the same way `secrets` has to be repeated.
+   the binding to the `env` of each mode in `cloudflare.config.ts`:
+   `HYPERDRIVE: bindings.hyperdrive({ id: "<HYPERDRIVE_ID>" })`.
 2. Replace `drizzle-orm/neon-http` with `drizzle-orm/node-postgres` in
    `src/db/setup.ts`, constructing the client from
    `env.HYPERDRIVE.connectionString`.

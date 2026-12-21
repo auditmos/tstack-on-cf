@@ -3,9 +3,9 @@
  * One-shot project bootstrap. Idempotent — safe to re-run.
  *
  * 1. Prompt once for kebab-case project name.
- * 2. Rename the project in package.json, wrangler.jsonc and the docs that
+ * 2. Rename the project in package.json, cloudflare.config.ts and the docs that
  *    quote it (skip if already renamed).
- * 3. Warn if wrangler.jsonc lacks env.staging / env.production blocks.
+ * 3. Warn if cloudflare.config.ts has no Worker for a deployed mode.
  * 4. Fan out *.example templates into per-environment files (skip if exists).
  * 5. Print a next-steps checklist.
  */
@@ -14,6 +14,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import { fileURLToPath } from "node:url";
+import cloudflareConfig from "../cloudflare.config";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const ORIGINAL_WORKER_NAME = "tanstack-start-app";
@@ -27,7 +28,7 @@ type FanoutResult = "copied" | "skipped" | "no-template";
 
 const RENAME_TARGETS: RenameTarget[] = [
 	{ file: "package.json", mode: "package-name" },
-	{ file: "wrangler.jsonc", mode: "all-occurrences", needle: ORIGINAL_WORKER_NAME },
+	{ file: "cloudflare.config.ts", mode: "all-occurrences", needle: ORIGINAL_WORKER_NAME },
 	{ file: "README.md", mode: "all-occurrences", needle: ORIGINAL_WORKER_NAME },
 	{ file: "docs/release-runbook.md", mode: "all-occurrences", needle: ORIGINAL_WORKER_NAME },
 ];
@@ -42,23 +43,18 @@ export const ENV_TEMPLATES: EnvTemplate[] = [
 	{ template: ".dev.vars.example", targets: [".dev.vars", ".staging.vars", ".production.vars"] },
 ];
 
-const WRANGLER_FILES = ["wrangler.jsonc"];
-const REQUIRED_WRANGLER_ENVS = ["staging", "production"];
+const DEPLOYED_MODES = ["staging", "prod"];
 
 const NEXT_STEPS = [
 	"Fill DB credentials in .dev.vars / .staging.vars / .production.vars",
 	"  Get from https://console.neon.tech (DATABASE_HOST/USERNAME/PASSWORD).",
 	"(optional) Set CLOUDFLARE_ACCOUNT_ID + CLOUDFLARE_API_TOKEN in .env",
-	"  or run `wrangler login` instead.",
+	"  or run `pnpm exec cf auth login` instead.",
 	"Run migrations: pnpm run db:generate:dev && pnpm run db:migrate:dev",
 	"Start dev: pnpm run dev",
 ];
 
 // ── helpers ──────────────────────────────────────────────────────────
-
-function abs(...segments: string[]): string {
-	return path.join(ROOT, ...segments);
-}
 
 async function prompt(question: string): Promise<string> {
 	const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -112,22 +108,15 @@ export function renameProject(
 	}));
 }
 
-function stripJsonc(content: string): string {
-	return content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
-}
-
-function checkWranglerEnvs(file: string, required: string[]): string[] {
-	if (!fs.existsSync(file)) return [`${file}: file not found`];
-	let parsed: { env?: Record<string, unknown> };
-	try {
-		parsed = JSON.parse(stripJsonc(fs.readFileSync(file, "utf-8"))) as {
-			env?: Record<string, unknown>;
-		};
-	} catch (e) {
-		return [`${file}: parse failed (${(e as Error).message.split("\n")[0]})`];
-	}
-	const envs = parsed.env ?? {};
-	return required.filter((e) => !envs[e]).map((e) => `${file}: missing env.${e}`);
+/** Modes for which cloudflare.config.ts throws instead of naming a Worker. */
+function modesWithoutWorker(modes: string[]): string[] {
+	return modes.filter((mode) => {
+		try {
+			return !cloudflareConfig({ mode, isPreview: false }).worker.name;
+		} catch {
+			return true;
+		}
+	});
 }
 
 /**
@@ -162,15 +151,16 @@ function stepRename(name: string): void {
 	}
 }
 
-function stepVerifyWrangler(): void {
-	console.log("\n[2/4] Verify wrangler env blocks");
-	const warnings = WRANGLER_FILES.flatMap((w) => checkWranglerEnvs(abs(w), REQUIRED_WRANGLER_ENVS));
-	if (warnings.length === 0) {
-		console.log(`      ✓ all wrangler.jsonc declare ${REQUIRED_WRANGLER_ENVS.join(", ")}`);
+function stepVerifyModes(): void {
+	console.log("\n[2/4] Verify deployed modes");
+	const missing = modesWithoutWorker(DEPLOYED_MODES);
+	if (missing.length === 0) {
+		console.log(`      ✓ cloudflare.config.ts has a Worker for ${DEPLOYED_MODES.join(", ")}`);
 		return;
 	}
-	for (const w of warnings) console.log(`      ⚠ ${w}`);
-	console.log("      (warn-only — script does not modify wrangler structure)");
+	for (const mode of missing)
+		console.log(`      ⚠ cloudflare.config.ts: no Worker for mode "${mode}"`);
+	console.log("      (warn-only — script does not modify the config's structure)");
 }
 
 function stepFanoutEnv(): void {
@@ -203,7 +193,7 @@ async function main(): Promise<void> {
 
 	console.log(`\n→ Initializing project: ${name}\n`);
 	stepRename(name);
-	stepVerifyWrangler();
+	stepVerifyModes();
 	stepFanoutEnv();
 	stepNextSteps(name);
 }

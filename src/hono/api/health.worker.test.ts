@@ -5,11 +5,11 @@ import { apiHono } from "@/hono/api";
 /**
  * The sibling `health.test.ts` hands the handler an env object it invented, so
  * it proves the handler reads `c.env` and nothing more. Here the bindings come
- * from wrangler.jsonc by way of workerd, so a binding that stopped being wired
+ * from cloudflare.config.ts by way of workerd, so a binding that stopped being wired
  * fails in this file rather than on the first request after a deploy.
  */
 describe("environment bindings in the Workers runtime", () => {
-	it("binds the vars declared in wrangler.jsonc", () => {
+	it("binds the vars declared in cloudflare.config.ts", () => {
 		expect(env.CLOUDFLARE_ENV).toBe("dev");
 	});
 

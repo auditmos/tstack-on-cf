@@ -1,5 +1,5 @@
 /**
- * The Worker's secrets: `secrets.required` in `wrangler.jsonc`, which
+ * The Worker's secrets: each `bindings.secret()` in `cloudflare.config.ts`, which
  * `src/secrets-contract.test.ts` keeps this list equal to. No caller passes a
  * secret into an error, but a driver can echo the credentials it was given
  * inside its message (a Neon connection error does), and that message is logged.

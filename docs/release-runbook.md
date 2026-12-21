@@ -1,14 +1,20 @@
 # Release & rollback runbook
 
-**Status:** accepted · **Applies to:** `package.json` deploy scripts, `wrangler.jsonc`
+**Status:** accepted · **Applies to:** `package.json` deploy scripts, `cloudflare.config.ts`
 
 Releasing this Worker is a manual procedure. This document is the procedure —
 follow it top to bottom for the environment you are releasing, and do not
 reconstruct it from memory at the moment you need it most.
 
-Every command here was run against Wrangler 4.118 in this repository. Where a
-command behaves differently from what its name suggests, that is written down
-rather than left to be discovered.
+The builds and `cf deploy --dry-run` were run against cf 1.2.0 in this
+repository. Commands that change a live Worker were only checked with
+`--dry-run`, which prints the API request instead of sending it — add it to any
+of them to see what you are about to do. `cf` is in beta, so repeat that check
+after a major bump. Where a command behaves differently from what its name
+suggests, that is written down rather than left to be discovered.
+
+Sign in once with `pnpm exec cf auth login`; `cf` does not reuse a Wrangler
+login. In automation, set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
 
 ## Why deployment is manual
 
@@ -37,8 +43,8 @@ it. What compensates for the missing automation is:
 Applying migrations is a manual step, and it stays manual.
 
 A migration is the only part of a release that a redeploy cannot undo.
-`wrangler rollback` restores the previous code and bindings; it does not restore
-the previous schema. Automating "generate, apply, deploy" behind one trigger
+Rolling back restores the previous code and bindings; it does not restore the
+previous schema. Automating "generate, apply, deploy" behind one trigger
 would put an irreversible schema change on the same footing as a reversible code
 change, with no human between them.
 
@@ -56,31 +62,47 @@ schemas, migrate, then remove the tolerance in a third release.
 
 ## Once per environment: secrets
 
-`wrangler.jsonc` is the source of truth for which secrets the Worker requires:
+`cloudflare.config.ts` is the source of truth for which secrets the Worker
+requires:
 
-```jsonc
-"secrets": {
-  "required": ["DATABASE_HOST", "DATABASE_USERNAME", "DATABASE_PASSWORD"]
-}
+```ts
+const secrets = {
+	DATABASE_HOST: bindings.secret(),
+	DATABASE_USERNAME: bindings.secret(),
+	DATABASE_PASSWORD: bindings.secret(),
+};
 ```
 
-This block is **not inherited** by environment blocks — `env.staging` and
-`env.production` each repeat it, and `src/secrets-contract.test.ts` fails the
-build if they drift apart.
+Every mode spreads the same object into its `env`, and
+`src/secrets-contract.test.ts` fails when a mode, the log's redaction list or
+`.dev.vars.example` disagrees.
 
-Push the values to Cloudflare once per environment:
-
-```bash
-wrangler secret put DATABASE_HOST     --env staging
-wrangler secret put DATABASE_USERNAME --env staging
-wrangler secret put DATABASE_PASSWORD --env staging
-```
-
-**`wrangler deploy` refuses to ship when a declared secret was never set on the
+**`cf deploy` refuses to ship when a declared secret was never set on the
 Worker, and names the ones that are missing.** That check is the safety net this
 runbook leans on hardest: without it, a forgotten secret produces a deploy that
 reports success and a Worker that returns 500 on every request that touches the
 database. With it, the release stops before it starts.
+
+**A Worker's first deploy has to bring its secrets with it.** There is no Worker
+to set them on yet, so the check above stops the ordinary deploy script. Build,
+then pass the file once:
+
+```bash
+pnpm run build:staging
+pnpm exec cf deploy --prebuilt --mode staging --secrets-file .staging.vars
+```
+
+Every key in that file is uploaded as a secret, so it must hold the three
+`DATABASE_*` names and nothing else. **A file made before the move to `cf` still
+has `CLOUDFLARE_ENV=dev` in it: delete that line**, or staging will report itself
+as dev. A literal `$` in a value is written `\$`.
+
+Later deploys keep the secrets already set. To change one, name the Worker; the
+command asks for the value and leaves the others alone:
+
+```bash
+pnpm exec cf workers secrets update DATABASE_PASSWORD --worker tanstack-start-app-staging --type secret_text
+```
 
 Separately, create `.staging.vars` and `.production.vars` locally with the same
 keys. Those are read by `dotenvx` for the `db:*` scripts — migrations run from
@@ -134,7 +156,7 @@ Then verify:
 curl -sS https://tanstack-start-app-staging.<your-subdomain>.workers.dev/api/health/ready
 ```
 
-Staging keeps `workers_dev` and `preview_urls` enabled precisely so a change can
+Staging keeps `workersDev` and `previewUrls` enabled precisely so a change can
 be looked at here before it is promoted.
 
 ### production
@@ -148,12 +170,11 @@ pnpm run deploy:production
 
 Then verify against your custom domain.
 
-Production ships with `workers_dev: false` and `preview_urls: false`, so **it is
-not reachable until you configure a custom domain** in the `env.production`
-block of `wrangler.jsonc`. A production deploy that appears to have nowhere to
-answer has not failed — it is waiting for that decision. Prefer
-`custom_domain: true` over a `routes` pattern with `zone_name`; see
-`.claude/rules/cloudflare-deployment.md`.
+Production ships with `workersDev: false` and `previewUrls: false`, so **it is
+not reachable until you configure a custom domain** in the `prod` case of
+`cloudflare.config.ts`. A production deploy that appears to have nowhere to
+answer has not failed — it is waiting for that decision. Prefer `domains` over a
+`triggers.fetch()` route; see `.claude/rules/cloudflare-deployment.md`.
 
 ## Verifying a release
 
@@ -184,26 +205,30 @@ curl -sS https://<host>/api/health/ready
 Then confirm what Cloudflare thinks is live, and watch real traffic:
 
 ```bash
-wrangler deployments status --env staging
-wrangler tail --env staging
+pnpm exec cf workers deployments list --worker tanstack-start-app-staging --per-page 1
+pnpm exec cf observability tail --worker tanstack-start-app-staging
 ```
 
-Leave `wrangler tail` running through the first minutes of production traffic.
+Leave the tail running through the first minutes of production traffic.
 Structured error logs from the Hono error handler and the database health check
 surface there.
 
 ## Rolling back
 
-Rollback replaces the active version with a previous one. It is the fastest
-recovery available and it needs no build.
+Rolling back means deploying a previous version again. It is the fastest
+recovery available and it needs no build. `cf` has no `rollback` command: list
+the versions, then give the one you want all of the traffic.
 
 ```bash
-wrangler deployments list --env production
-wrangler rollback <version-id> --env production --message "why you are rolling back"
+pnpm exec cf workers versions list --worker tanstack-start-app-production
+pnpm exec cf workers deployments create --worker tanstack-start-app-production --body '{
+  "strategy": "percentage",
+  "versions": [{ "version_id": "<version-id>", "percentage": 100 }],
+  "annotations": { "workers/message": "why you are rolling back" }
+}'
 ```
 
-Omit the version id to roll back to the immediately previous version. The
-`--message` is not decoration: `wrangler deployments list` shows it, and it is
+The message is not decoration: `cf workers deployments list` shows it, and it is
 what tells the next person whether this version is broken or merely superseded.
 
 Three limits, all of which matter more at 02:00 than they do now:
@@ -212,8 +237,9 @@ Three limits, all of which matter more at 02:00 than they do now:
   release included a destructive migration, rollback restores code that expects
   columns the database no longer has. This is why the ordering rule above
   exists.
-- **It does not restore secrets.** Secrets are not part of a version. A rollback
-  after a secret rotation still uses the current secret values.
+- **A secret changed since that version blocks it.** Cloudflare refuses the
+  deployment until you add `--bypass-deployment-checks`. Check first that the old
+  code works with the credentials that are valid now.
 - **It rolls back one Worker.** Environments are separate Workers with separate
   version histories, so a rollback in production leaves staging as it was.
 
@@ -225,59 +251,53 @@ already live.
 
 ```bash
 pnpm run build:production
-wrangler versions upload --env=''                    # uploads; releases nothing
-wrangler versions list --env production              # note the new version id
-wrangler versions deploy <new-id>@10 <current-id>@90 --env production
+pnpm exec cf workers versions create --prebuilt --mode prod        # uploads; releases nothing
+pnpm exec cf workers versions list --worker tanstack-start-app-production   # note the new version id
+pnpm exec cf workers deployments create --worker tanstack-start-app-production --strategy percentage \
+  --versions '[{"version_id":"<new-id>","percentage":10},{"version_id":"<current-id>","percentage":90}]'
 ```
 
-Watch `/api/health/ready` and `wrangler tail --env production`, then either
-complete the rollout or abandon it:
+Watch `/api/health/ready` and the tail, then either complete the rollout or
+abandon it, by giving one version everything:
 
 ```bash
-wrangler versions deploy <new-id>@100 --env production      # complete
-wrangler versions deploy <current-id>@100 --env production  # abandon
+pnpm exec cf workers deployments create --worker tanstack-start-app-production --strategy percentage \
+  --versions '[{"version_id":"<new-or-current-id>","percentage":100}]'
 ```
 
-Abandoning is preferable to `wrangler rollback` here: you are naming the version
-you want live rather than stepping backwards through history.
+Finish the split before the next ordinary release: `cf deploy` replaces an active
+split with 100% of the version it uploads, after asking.
 
 Gradual rollout splits traffic per request, not per user. A request that lands
 on the new version and a follow-up that lands on the old one are both possible,
 so the two versions must be able to coexist against one schema — the same
 constraint the migration ordering rule imposes.
 
-## Which configuration each command reads
+## Which Worker each command acts on
 
 This is the one non-obvious thing about releasing here, and getting it wrong
 points a command at the wrong Worker.
 
-`CLOUDFLARE_ENV=<env> vite build` resolves the `env.<name>` block from
-`wrangler.jsonc` and writes a flattened config to `dist/server/wrangler.json` —
-worker name, vars and routing already applied, with **no environment blocks left
-in it**. The variable is what selects the block; Vite's `--mode` is a Vite
-concept the plugin never reads, and a build carrying only the mode flattens the
-*top-level* block instead — so the deploy that follows silently overwrites the
-dev Worker and still reports success. It also
-writes `.wrangler/deploy/config.json`, a pointer that redirects the
-code-uploading commands to that flattened file. Hence `--env=''`: the
-environment is already baked in, and there is no named env left to select.
+`vite build --mode <mode>` evaluates `cloudflare.config.ts` for that mode and
+writes the result to `.cloudflare/output/v1/` — Worker name, vars and
+reachability already applied, together with the mode they came from.
+`cf deploy --prebuilt` ships that directory and reads nothing else.
 
-The commands that do not upload code never see that redirect. They resolve the
-Worker's name from `wrangler.jsonc` as usual, and take a real `--env`.
+| Environment | `--mode` | Worker |
+| ----------- | -------- | ------ |
+| dev | `dev` | `tanstack-start-app` |
+| staging | `staging` | `tanstack-start-app-staging` |
+| production | `prod` | `tanstack-start-app-production` |
 
-| Command | Reads | Env flag |
-| ------- | ----- | -------- |
-| `wrangler deploy` | `dist/server/wrangler.json` (redirected) | `--env=''` |
-| `wrangler versions upload` | `dist/server/wrangler.json` (redirected) | `--env=''` |
-| `wrangler versions deploy` | `wrangler.jsonc` | `--env staging` |
-| `wrangler versions list` | `wrangler.jsonc` | `--env staging` |
-| `wrangler rollback` | `wrangler.jsonc` | `--env staging` |
-| `wrangler deployments list` / `status` | `wrangler.jsonc` | `--env staging` |
-| `wrangler secret put` / `list` | `wrangler.jsonc` | `--env staging` |
-| `wrangler tail` | `wrangler.jsonc` | `--env staging` |
+Two mistakes that used to ship the wrong Worker now stop instead:
 
-The failure this prevents is quiet rather than loud: after a build,
-`wrangler deploy --env staging` does **not** error. It follows the redirect,
-ignores the flag, and ships whichever environment the last build baked in. Match
-each `deploy:*` script to its own `build:*` and the question never arises —
-which is why the scripts pair them.
+- **Deploying another environment's build.** The deploy scripts repeat the mode,
+  and `cf` refuses output recorded under a different one.
+- **Leaving the mode out.** Vite then calls the build `production`, a mode the
+  config rejects. That is why production's own mode is `prod`.
+
+Build with the scripts, not `cf build --mode`: `cf` does not pass a mode on to
+TanStack Start builds and fails with "does not currently support `--mode`".
+
+Commands that build nothing (`cf workers …`, `cf observability tail`) take no
+mode. They act on the Worker you name in `--worker`.

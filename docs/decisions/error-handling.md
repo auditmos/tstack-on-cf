@@ -158,7 +158,7 @@ this repository:
     (#51). The bound is on the stored value: a shorter secret is redacted in
     neither form, though its encoded form may be longer. The names are
     `SECRET_NAMES`, which `src/secrets-contract.test.ts` keeps equal to
-    `secrets.required` in every block of `wrangler.jsonc`.
+    the `bindings.secret()` names of every mode in `cloudflare.config.ts`.
   - Redaction is overlap-safe: every occurrence of every form of every secret
     is found on the original text, overlapping occurrences of one value
     included, and every character inside one is redacted. Spans that share a

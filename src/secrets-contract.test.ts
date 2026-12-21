@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { SECRET_NAMES } from "@/core/unhandled-error";
+import config from "../cloudflare.config";
 
 const ROOT = resolve(__dirname, "..");
 const WORKFLOW_DIR = resolve(ROOT, ".github", "workflows");
@@ -13,15 +14,12 @@ const WORKFLOW_DIR = resolve(ROOT, ".github", "workflows");
  */
 const EXAMPLE_VARS = ".dev.vars.example";
 
-type SecretsBlock = { required?: string[] };
-type EnvBlock = { secrets?: SecretsBlock; vars?: Record<string, string> };
-type WranglerConfig = EnvBlock & { env?: Record<string, EnvBlock> };
-
-function loadWranglerConfig(): WranglerConfig {
-	const raw = readFileSync(resolve(ROOT, "wrangler.jsonc"), "utf8")
-		.replace(/\/\*[\s\S]*?\*\//g, "")
-		.replace(/\/\/.*/g, "");
-	return JSON.parse(raw) as WranglerConfig;
+/** Names of the bindings of one kind that a mode's Worker declares. */
+function declared(mode: string, type: "secret" | "text"): string[] {
+	return Object.entries(config({ mode, isPreview: false }).worker.env)
+		.filter(([, binding]) => binding.type === type)
+		.map(([name]) => name)
+		.sort();
 }
 
 /** Keys of a dotenv-style file, ignoring comments and blank lines. */
@@ -35,51 +33,23 @@ function loadEnvKeys(file: string): string[] {
 }
 
 describe("secrets contract", () => {
-	const config = loadWranglerConfig();
-	const exampleKeys = loadEnvKeys(EXAMPLE_VARS);
-
-	it("declares required secret names in wrangler.jsonc", () => {
-		expect(config.secrets?.required).toBeDefined();
-		expect(config.secrets?.required?.length).toBeGreaterThan(0);
-	});
-
-	it("declares every required secret in the example vars template", () => {
-		for (const secret of config.secrets?.required ?? []) {
-			expect(exampleKeys).toContain(secret);
-		}
-	});
-
-	// `secrets` is not inherited from the top level, so a missing env block means
-	// that environment silently falls back to no declared secrets.
-	it.each(["staging", "production"])("repeats the same required secrets in env.%s", (env) => {
-		expect(config.env?.[env]?.secrets?.required).toEqual(config.secrets?.required);
-	});
+	const exampleKeys = loadEnvKeys(EXAMPLE_VARS).sort();
 
 	// The log redacts only the secrets it knows by name, so a secret added to
-	// wrangler.jsonc but not to SECRET_NAMES would reach the log in clear.
-	const blocks: [string, EnvBlock][] = [
-		["the top level", config],
-		...Object.entries(config.env ?? {}).map(([env, block]): [string, EnvBlock] => [
-			`env.${env}`,
-			block,
-		]),
-	];
-	it.each(blocks)("the log's SECRET_NAMES equal secrets.required at %s", (_where, block) => {
-		expect([...SECRET_NAMES].sort()).toEqual([...(block.secrets?.required ?? [])].sort());
+	// cloudflare.config.ts but not to SECRET_NAMES would reach the log in clear.
+	it.each(["dev", "staging", "prod"])("mode %s declares exactly the log's SECRET_NAMES", (mode) => {
+		expect(declared(mode, "secret")).toEqual([...SECRET_NAMES].sort());
 	});
 
-	it("backs every key in the example vars template with a declared secret or var", () => {
-		const declared = new Set([
-			...(config.secrets?.required ?? []),
-			...Object.keys(config.vars ?? {}),
-		]);
-		for (const key of exampleKeys) {
-			expect([...declared]).toContain(key);
-		}
+	// `.staging.vars` and `.production.vars` start as copies of this template,
+	// and a first deploy uploads one whole with `--secrets-file`: a var listed
+	// here would become a secret that overrides the config's own value.
+	it("lists every secret, and nothing else, in the example vars template", () => {
+		expect(exampleKeys).toEqual(declared("dev", "secret"));
 	});
 });
 
-// Declared secrets make `wrangler types` independent of any gitignored file, so
+// Declared secrets make `cf workers types` independent of any gitignored file, so
 // the workarounds that existed only because typegen read .dev.vars must be gone.
 describe("workflows carry no typegen workarounds", () => {
 	const workflows = readdirSync(WORKFLOW_DIR)

@@ -1,3 +1,16 @@
+# [2.5.0](https://github.com/auditmos/tstack-on-cf/compare/v2.4.11...v2.5.0) (2026-12-22)
+
+
+### Bug Fixes
+
+* **theme:** make the dark destructive colour readable ([#65](https://github.com/auditmos/tstack-on-cf/issues/65)) ([7bced49](https://github.com/auditmos/tstack-on-cf/commit/7bced4914946d597d41b309a4f2ffb939ca7c39e))
+
+
+### Features
+
+* **dev:** add the opt-in dev:portless script ([#61](https://github.com/auditmos/tstack-on-cf/issues/61)) ([11d7836](https://github.com/auditmos/tstack-on-cf/commit/11d7836d0153003cab7b06a8617ef9266bdbee7f))
+* **dev:** read the dev port from PORT and fail when it is taken ([#61](https://github.com/auditmos/tstack-on-cf/issues/61)) ([5ca1884](https://github.com/auditmos/tstack-on-cf/commit/5ca1884ee5ca1959f5c0709162462db1161ea0d7))
+
 ## [2.4.11](https://github.com/auditmos/tstack-on-cf/compare/v2.4.10...v2.4.11) (2026-12-21)
 
 

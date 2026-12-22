@@ -3,9 +3,11 @@ import tailwindcss from "@tailwindcss/vite";
 import { tanstackStart } from "@tanstack/react-start/plugin/vite";
 import viteReact from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { devPort } from "./scripts/dev-port.ts";
 import { localSecrets, requireMode } from "./scripts/vite-guards.ts";
 
 const config = defineConfig({
+	server: { port: devPort(process.env.PORT), strictPort: true },
 	environments: {
 		client: { build: { manifest: true } },
 	},

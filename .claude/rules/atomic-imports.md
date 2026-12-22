@@ -1,6 +1,6 @@
 # Atomic Symbol Edits
 
-The PostToolUse hook in `.claude/settings.json` runs `biome check --write --unsafe --skip=correctness/noUnusedImports` after every Edit/Write. Unused imports survive it; unused functions, classes and variables do not — `noUnusedVariables`'s unsafe fix renames them with a `_` prefix (`helper` → `_helper`), and the next edit that calls `helper` points at nothing.
+The PostToolUse hook in `.claude/settings.json` runs `biome check --write --unsafe --no-errors-on-unmatched --skip=correctness/noUnusedImports` after every Edit/Write. Unused imports survive it; unused functions, classes and variables do not — `noUnusedVariables`'s unsafe fix renames them with a `_` prefix (`helper` → `_helper`), and the next edit that calls `helper` points at nothing.
 
 **Add a new function, class or variable in the same Edit as its first use.**
 

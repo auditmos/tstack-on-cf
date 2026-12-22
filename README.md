@@ -85,13 +85,25 @@ pnpm db:migrate:dev
 pnpm dev
 ```
 
-The app runs on http://localhost:3000. API endpoints are served under `/api/*`.
+The app runs on http://localhost:3000. API endpoints are served under `/api/*`. `PORT=3111 pnpm dev` picks another port; a taken port fails instead of moving to the next one.
+
+### Named local URLs
+
+Optional: `pnpm dev:portless` serves the app at `https://<name>.localhost` through [portless](https://portless.sh), with the API under `/api/*`. `<name>` is the `package.json` name that `pnpm run init-project` sets. Several projects can then run at once without port clashes.
+
+- **First run:** the first run on a machine asks for `sudo`, because the proxy listens on port 443, and adds a local certificate authority to the system trust store.
+- **Bypass:** `PORTLESS=0 pnpm dev:portless` runs the plain dev server on its usual port. So does `pnpm dev`, which never uses portless.
+- **Undo:** `pnpm exec portless clean` removes the certificate authority and portless's state, for every project on the machine.
+- **Worktrees:** a linked git worktree gets `https://<branch>.<name>.localhost`, where `<branch>` is the last `/` segment of its branch.
+
+A linked worktree does not get the gitignored secrets files. Run `pnpm install` and `pnpm run init-project` there and fill in the files, or copy them from the main checkout.
 
 ## Scripts
 
 | Script | Purpose |
 |--------|---------|
-| `pnpm dev` | Dev server on port 3000 (Vite + Cloudflare plugin) |
+| `pnpm dev` | Dev server on port 3000, or on `PORT` (Vite + Cloudflare plugin) |
+| `pnpm dev:portless` | Dev server at `https://<name>.localhost` (opt-in, see [Named local URLs](#named-local-urls)) |
 | `pnpm build` | Optimised build of the `dev` Worker |
 | `pnpm budget` | Check per-route Brotli limits after a build |
 | `pnpm preview` | Preview the last build locally |

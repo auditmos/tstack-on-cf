@@ -43,7 +43,8 @@ Every coding agent reads this file; never add a `CLAUDE.md`, because Claude Code
 ## Commands
 
 ```bash
-pnpm dev                  # dev server (port 3000)
+pnpm dev                  # dev server (port 3000, or PORT; a taken port fails)
+pnpm dev:portless         # dev server at https://<name>.localhost (opt-in, see below)
 pnpm build                # optimised build of the dev Worker
 pnpm preview              # preview the last build
 pnpm deploy:dev           # build + cf deploy of dev (also :staging, :production)
@@ -72,6 +73,13 @@ pnpm db:seed:staging      # seed sample data (staging)
 pnpm db:seed:production   # seed sample data (production)
 pnpm db:studio            # Drizzle Studio (dev)
 ```
+
+### Named local URLs
+
+`pnpm dev:portless` serves the app at `https://<name>.localhost`, where `<name>` is the `package.json` name; a linked git worktree gets `https://<branch>.<name>.localhost`, `<branch>` being the last `/` segment of its branch.
+
+- The first run on a machine asks for `sudo` (port 443) and adds a local certificate authority to the system trust store, so an agent uses `pnpm dev` unless the user has set portless up.
+- `PORTLESS=0 pnpm dev:portless` bypasses the proxy. `pnpm exec portless clean` undoes the setup for every project on the machine: never run it unasked.
 
 ## Architecture
 

@@ -28,6 +28,42 @@ describe("portless in package.json", () => {
 	});
 });
 
+/** The section under this heading, up to the next heading outside a code block. */
+function section(file: string, heading: string): string {
+	const markdown = read(file).replace(/```[\s\S]*?```/g, "");
+	return markdown.split(/\n(?=#{1,6} )/).find((s) => s.startsWith(`${heading}\n`)) ?? "";
+}
+
+describe.each([
+	{ file: "README.md", heading: "### Named local URLs" },
+	{ file: "AGENTS.md", heading: "### Named local URLs" },
+])("$file on dev:portless", ({ file, heading }) => {
+	const text = section(file, heading);
+
+	it.each([
+		["the script", /`pnpm dev:portless`/],
+		["the URL", /`https:\/\/<name>\.localhost`/],
+		["the worktree URL", /`https:\/\/<branch>\.<name>\.localhost`/],
+		["the first run's sudo prompt", /first run[^.]*`sudo`/i],
+		["the first run's certificate authority", /first run[^.]*certificate authority/i],
+		["the bypass", /`PORTLESS=0 pnpm dev:portless`/],
+		["the undo", /`pnpm exec portless clean`/],
+	])("documents %s", (_what, pattern) => {
+		expect(text).toMatch(pattern);
+	});
+
+	it("never spells the URL with the template's own name", () => {
+		expect(read(file)).not.toMatch(/tstack-on-cf\.localhost/);
+	});
+});
+
+it("README says how a linked worktree gets its secrets files", () => {
+	const text = section("README.md", "### Named local URLs");
+	expect(text).toMatch(/linked worktree does not get the gitignored secrets files/i);
+	expect(text).toMatch(/`pnpm install` and `pnpm run init-project`/);
+	expect(text).toMatch(/copy them from the main checkout/i);
+});
+
 it("no file in .github mentions portless", () => {
 	const files = readdirSync(resolve(ROOT, ".github"), { recursive: true, withFileTypes: true })
 		.filter((entry) => entry.isFile())

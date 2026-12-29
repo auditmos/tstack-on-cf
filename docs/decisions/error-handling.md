@@ -540,6 +540,38 @@ a branch on every call.
   browser raw** when it fails: a promise held by a class instance, a `Map` key,
   a `RawStream`. The walk follows what Start serializes as data; a server
   function that needs a deferred value puts it in a plain container.
+- **A value seroval cannot send gets past `serverFnErrors`** (#63). Start
+  serializes a result after the boundary returned, so what seroval raises
+  there has no `unhandled_error` record and no `requestId`, and nothing in
+  it is redacted. Observed with Start 1.170 and seroval 1.9, under
+  `pnpm dev`:
+  - `pnpm types` rejects a handler that returns a function, a `URL`, a
+    `WeakMap`, a `Symbol()` or an instance of a class with methods, also as
+    a promise's value. Such a value gets through only by a cast or a looser
+    type.
+  - `pnpm types` accepts an instance of a class that holds only data
+    (`class Money { amount = 1 }`), which seroval cannot send either.
+  - In the first record, the call fails. Start answers it itself: it writes
+    the raw error with `console.error(error)`, the value it could not send
+    included, and the browser gets a plain `Error` with seroval's message
+    (`The value [object Object] of type "object" cannot be
+    parsed/serialized.`).
+  - Arriving later (a promise's value, an async iterable's item, a stream's
+    chunk), it breaks off sending the result. The response ends there, with
+    no error for the client to read: a promise it still holds stays
+    pending. Start logs nothing; workerd prints an `Uncaught exception`
+    line.
+  - A getter that throws where the walk does not read it (in a `Map` key,
+    or only on its second read) fails the same way. Its message, which may
+    hold anything the getter puts in it, reaches that log line and the
+    browser as it is.
+
+  Accepted by the owner: a trial serialization in the boundary would
+  serialize every result twice, for a case no server function here has. So
+  return plain objects (copy a class instance into one), and on a call that
+  fails with `cannot be parsed/serialized`, look at what the handler
+  returns. Decide differently when a server function returns values whose
+  type the compiler cannot check, such as cast or third-party objects.
 - **The adapter depends on Start's plugin order**, which is Start's internal
   choice. The round-trip test fails if an upgrade (#43) changes it.
 - **A secret shorter than 8 characters reaches the log in clear** when a driver

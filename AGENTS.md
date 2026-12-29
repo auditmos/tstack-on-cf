@@ -58,6 +58,7 @@ pnpm lint:fix             # biome auto-fix
 pnpm knip                 # unused files/deps/exports
 pnpm deps                 # check for updates
 pnpm deps:update          # apply minor updates
+pnpm deps:sync            # after deps:update + pnpm install: seroval follows router-core's range
 pnpx shadcn@latest add <component>  # add Shadcn component
 
 # Database (per-environment)

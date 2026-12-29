@@ -40,7 +40,7 @@ describe("CI workflow", () => {
 	});
 
 	// The job's name is the status check a branch rule requires, the same in
-	// all four templates.
+	// all five templates.
 	it("has one job, checks, named Checks", () => {
 		const jobs = readFileSync(CI_WORKFLOW, "utf8").split(/^jobs:\n/m)[1] ?? "";
 		expect(jobs.match(/^ {2}[\w-]+:$/gm)).toEqual(["  checks:"]);
@@ -208,6 +208,17 @@ describe("weekly deps job", () => {
 			REFRESH,
 			"pnpm run --if-present deps:sync",
 		]);
+	});
+
+	// The bump installs releases nobody has reviewed, and their install scripts run.
+	it("gives the job that installs packages no token that can write", () => {
+		const [bump = "", openPr = ""] = body.split(/^ {2}open-pr:$/m);
+		expect(bump).toMatch(/^permissions:\n {2}contents: read$/m);
+		expect(bump).toContain("persist-credentials: false");
+		expect(bump).not.toMatch(/^\s*[\w-]+:\s*write/m);
+		expect(bump).not.toContain("secrets.");
+		expect(openPr).toMatch(/^ {6}contents: write$/m);
+		expect(openPr).not.toMatch(/uses: (pnpm\/|actions\/setup-node)|run: (pnpm|npm|npx|node)\b/);
 	});
 
 	it("runs no check that could stop the pull request from opening", () => {

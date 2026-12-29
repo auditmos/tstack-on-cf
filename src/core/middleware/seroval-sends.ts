@@ -1,36 +1,46 @@
 /**
- * What seroval 1.6.7 sends of a value, as far as `guardDeferred` needs to
- * know it: whether it reads the value through `Symbol.iterator`, and which
- * well-known symbols it sends beside an object's string keys.
+ * What seroval sends of a value, as far as `guardDeferred` needs to know it:
+ * whether it reads the value through `Symbol.iterator`, and which well-known
+ * symbols it sends beside an object's string keys. Written from seroval
+ * 1.9's code; the table in `server-fn-errors-sync-walk.test.ts` asks the
+ * installed seroval, so an upgrade that decides differently fails there.
  */
 
 /**
  * Whether seroval sends `value` by what it is, never reading its
- * `Symbol.iterator`. seroval 1.6.7's `parseObject` and `parseObjectPhase2`
- * take an array first, then a value whose class (`serovalClass`) has a node of
- * its own (`SENT_BY_CLASS`), then a promise or an error by `instanceof`; only
- * a value past all of them (a plain object, a class instance, a generator, a
- * `Map` subclass, a typed array it does not list) is read through
- * `Symbol.iterator`. The app's serialization adapters, which seroval asks
- * before the classes, are not asked here: none takes an iterable today.
+ * `Symbol.iterator`. seroval's `parseObject` takes an array first; its
+ * `getObjectKind` then takes a value whose class (`serovalClass`) has a node
+ * of its own (`SENT_BY_CLASS`), then a promise, any `ArrayBuffer` view (a
+ * typed array or `DataView` subclass, and a `Float16Array`, which it then
+ * refuses: the call fails) and an error by what they are; only a value past
+ * all of them (a plain object, a class instance, a generator, a `Map`
+ * subclass) is read through `Symbol.iterator`. The app's serialization
+ * adapters, which seroval asks before the classes, are not asked here: none
+ * takes an iterable today.
  */
 export function sentByClass(value: object): boolean {
 	if (Array.isArray(value)) return true;
 	if (SENT_BY_CLASS.has(serovalClass(value))) return true;
-	return value instanceof Promise || value instanceof Error;
-}
-
-/** The class seroval takes `value` for: its `constructor`, else its prototype's when that is not a function. */
-function serovalClass(value: object): unknown {
-	const own = (value as { constructor?: unknown }).constructor;
-	if (own === undefined || typeof own === "function") return own;
-	return Object.getPrototypeOf(value)?.constructor;
+	return value instanceof Promise || ArrayBuffer.isView(value) || value instanceof Error;
 }
 
 /**
- * The classes seroval 1.6.7's `parseObjectPhase2` sends by a node of their
- * own. Start turns every seroval feature on, so those behind one (`RegExp`,
- * the BigInt typed arrays, `AggregateError`, `Temporal`'s) count.
+ * The class seroval takes `value` for (`getObjectClass`): its prototype's
+ * `constructor`, when that is the class the prototype belongs to. A
+ * `constructor` property of `value`'s own is not read, and an object made
+ * from an instance (`Object.create(map)`) has no class.
+ */
+function serovalClass(value: object): unknown {
+	const prototype = Object.getPrototypeOf(value);
+	const named: unknown = prototype?.constructor;
+	if (typeof named !== "function" || named.prototype === prototype) return named;
+	return undefined;
+}
+
+/**
+ * The classes seroval's `getObjectKind` sends by a node of their own. Start
+ * turns every seroval feature on, so those behind one (`RegExp`, the BigInt
+ * typed arrays, `AggregateError`, `Temporal`'s) count.
  */
 const SENT_BY_CLASS = /* @__PURE__ */ new Set<unknown>([
 	Date,

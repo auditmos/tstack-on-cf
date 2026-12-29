@@ -12,7 +12,9 @@ type StartRoutes = Record<
 
 const ROOT = "__root__";
 // shortcut: the landing page exceeds 150 kB, lower its limit once it fits.
-const JS_LIMITS = { "/": 160_000, "/clients": 150_000 };
+// Raised from 160 kB on 2026-12-29 (the owner's decision): seroval 1.9 and
+// Radix 1.10 took the page to 161 kB.
+const JS_LIMITS = { "/": 165_000, "/clients": 150_000 };
 
 export function startupAssets(manifest: Manifest, routes: StartRoutes, routeId: string) {
 	// The root links the Tailwind stylesheet via a ?url import in head().

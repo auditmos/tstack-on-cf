@@ -245,13 +245,14 @@ this repository:
     handling above; a throw from `[Symbol.iterator]()` itself fails sending
     the result with its answer. A sync iterable is any object seroval reads
     through `Symbol.iterator`: a plain object, a class instance or a
-    generator with the method, a `Map`, `Set` or typed-array subclass, an
-    iterator, `Headers`. What seroval sends by its class is left alone, as
-    its parse order (`parseObject`, `parseObjectPhase2`) says: an array, a
-    `Map`, a `Set`, a typed array it lists (not `Float16Array`), a boxed
-    string, a `Date`, a promise, an error. `sentByClass` in
-    `seroval-sends.ts` follows that code, and a table test checks each row
-    against seroval itself.
+    generator with the method, a `Map` or `Set` subclass, an iterator,
+    `Headers`. What seroval sends by its class is left alone, as its code
+    (`parseObject`, `getObjectKind`) says: an array, a `Map`, a `Set`, a
+    typed array or `DataView` and a subclass of one, a boxed string, a
+    `Date`, a promise, an error. `sentByClass` in `seroval-sends.ts`
+    follows that code, and a table test checks each row against the
+    installed seroval. A result may hold several iterables: with seroval
+    1.9 the client reads each, which it could not under 1.6 (#64).
   - The wrapper of an async iterable gives what its source gives without
     the boundary, failures replaced (#57). It keeps the source's own
     properties, walked, and the well-known symbols seroval sends; a
@@ -284,10 +285,10 @@ this repository:
     source at once, in any state, so ending it early, also by seroval's
     dispose when Start cancels the response, reaches the source's `return`.
     One exception: a sync one's first failure is its last step, as a
-    generator's is, because seroval reads a sync iterable on past a throw
-    to `done` and keeps only the last throw. After it, `next` and `return`
-    answer done, `throw` throws, and the source is not called again. A
-    step is done when its `done` is truthy, as seroval reads it.
+    generator's is, and as seroval reads one: it stops at the first throw
+    (1.6 read on to `done` and kept only the last). After it, `next` and
+    `return` answer done, `throw` throws, and the source is not called
+    again. A step is done when its `done` is truthy, as seroval reads it.
     The wrapper of a generator, async or sync, is one too, so a server
     function or loader on the server can still step it. The walk is
     `guardDeferred` in `src/core/middleware/guard-deferred.ts`.
@@ -540,6 +541,43 @@ a branch on every call.
   browser raw** when it fails: a promise held by a class instance, a `Map` key,
   a `RawStream`. The walk follows what Start serializes as data; a server
   function that needs a deferred value puts it in a plain container.
+- **A value seroval cannot send gets past `serverFnErrors`** (#63). Start
+  serializes a result after the boundary returned, so what seroval raises
+  there has no `unhandled_error` record and no `requestId`, and nothing in
+  it is redacted. Observed with Start 1.170 and seroval 1.9, under
+  `pnpm dev`:
+  - `pnpm types` rejects a handler that returns a function, a `URL`, a
+    `WeakMap`, a `Symbol()` or an instance of a class with methods, also as
+    a promise's value. Such a value gets through only by a cast or a looser
+    type.
+  - `pnpm types` accepts an instance of a class that holds only data
+    (`class Money { amount = 1 }`), which seroval cannot send either.
+  - In the first record, the call fails. Start answers it itself: it writes
+    the raw error with `console.error(error)`, the value it could not send
+    included, and the browser gets a plain `Error` with seroval's message
+    (`The value [object Object] of type "object" cannot be
+    parsed/serialized.`).
+  - Arriving later (a promise's value, an async iterable's item, a stream's
+    chunk), it breaks off sending the result. The response ends there, with
+    no error for the client to read: a promise it still holds stays
+    pending. Start logs nothing; workerd prints an `Uncaught exception`
+    line.
+  - A getter that throws where the walk does not read it (in a `Map` key,
+    or only on its second read) fails the same way. Its message, which may
+    hold anything the getter puts in it, reaches that log line and the
+    browser as it is.
+  - A `Float16Array` cannot be sent (#64): seroval takes it for a typed
+    array and has no tag for it (`Unknown TypedArray detected`), so it
+    fails as any value seroval cannot send does. The boundary leaves it
+    alone, with no work-around (the owner's decision). `pnpm types` rejects
+    a handler that returns one; copy its numbers into an array.
+
+  Accepted by the owner: a trial serialization in the boundary would
+  serialize every result twice, for a case no server function here has. So
+  return plain objects (copy a class instance into one), and on a call that
+  fails with `cannot be parsed/serialized`, look at what the handler
+  returns. Decide differently when a server function returns values whose
+  type the compiler cannot check, such as cast or third-party objects.
 - **The adapter depends on Start's plugin order**, which is Start's internal
   choice. The round-trip test fails if an upgrade (#43) changes it.
 - **A secret shorter than 8 characters reaches the log in clear** when a driver

@@ -245,13 +245,14 @@ this repository:
     handling above; a throw from `[Symbol.iterator]()` itself fails sending
     the result with its answer. A sync iterable is any object seroval reads
     through `Symbol.iterator`: a plain object, a class instance or a
-    generator with the method, a `Map`, `Set` or typed-array subclass, an
-    iterator, `Headers`. What seroval sends by its class is left alone, as
-    its parse order (`parseObject`, `parseObjectPhase2`) says: an array, a
-    `Map`, a `Set`, a typed array it lists (not `Float16Array`), a boxed
-    string, a `Date`, a promise, an error. `sentByClass` in
-    `seroval-sends.ts` follows that code, and a table test checks each row
-    against seroval itself.
+    generator with the method, a `Map` or `Set` subclass, an iterator,
+    `Headers`. What seroval sends by its class is left alone, as its code
+    (`parseObject`, `getObjectKind`) says: an array, a `Map`, a `Set`, a
+    typed array or `DataView` and a subclass of one, a boxed string, a
+    `Date`, a promise, an error. `sentByClass` in `seroval-sends.ts`
+    follows that code, and a table test checks each row against the
+    installed seroval. A result may hold several iterables: with seroval
+    1.9 the client reads each, which it could not under 1.6 (#64).
   - The wrapper of an async iterable gives what its source gives without
     the boundary, failures replaced (#57). It keeps the source's own
     properties, walked, and the well-known symbols seroval sends; a
@@ -284,10 +285,10 @@ this repository:
     source at once, in any state, so ending it early, also by seroval's
     dispose when Start cancels the response, reaches the source's `return`.
     One exception: a sync one's first failure is its last step, as a
-    generator's is, because seroval reads a sync iterable on past a throw
-    to `done` and keeps only the last throw. After it, `next` and `return`
-    answer done, `throw` throws, and the source is not called again. A
-    step is done when its `done` is truthy, as seroval reads it.
+    generator's is, and as seroval reads one: it stops at the first throw
+    (1.6 read on to `done` and kept only the last). After it, `next` and
+    `return` answer done, `throw` throws, and the source is not called
+    again. A step is done when its `done` is truthy, as seroval reads it.
     The wrapper of a generator, async or sync, is one too, so a server
     function or loader on the server can still step it. The walk is
     `guardDeferred` in `src/core/middleware/guard-deferred.ts`.
@@ -565,6 +566,11 @@ a branch on every call.
     or only on its second read) fails the same way. Its message, which may
     hold anything the getter puts in it, reaches that log line and the
     browser as it is.
+  - A `Float16Array` cannot be sent (#64): seroval takes it for a typed
+    array and has no tag for it (`Unknown TypedArray detected`), so it
+    fails as any value seroval cannot send does. The boundary leaves it
+    alone, with no work-around (the owner's decision). `pnpm types` rejects
+    a handler that returns one; copy its numbers into an array.
 
   Accepted by the owner: a trial serialization in the boundary would
   serialize every result twice, for a case no server function here has. So

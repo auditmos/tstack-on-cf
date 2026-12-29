@@ -6,8 +6,8 @@ import { sentByClass, sentSymbols } from "./seroval-sends";
  * and chunks, but a failure (rejection, stream error, iterator throw) as what
  * `onFailure` returns for it. A sync iterable is an object seroval reads
  * through `Symbol.iterator` when it sends the result, so after the boundary
- * returned; one it sends by its class (an array, `Map`, `Set`, a typed array
- * it lists, …: `sentByClass`) is not one. An array is never wrapped, also
+ * returned; one it sends by its class (an array, `Map`, `Set`, a typed
+ * array, …: `sentByClass`) is not one. An array is never wrapped, also
  * one with `Symbol.asyncIterator`: seroval sends it as an array, so the walk
  * follows it as one.
  *
@@ -396,7 +396,7 @@ function failedIterator(answer: unknown): object {
  * step's value is walked, not awaited: a promise item stays a promise, and
  * later items still come. A failure, the source's or the walk's, becomes
  * `onFailure`'s answer. A sync one's first failure is its last step, as a
- * generator's is (seroval reads on to `done`): after it, `next` and `return`
+ * generator's is (seroval stops at the first throw): after it, `next` and `return`
  * answer done, `throw` throws, and `iterator` is not called again.
  */
 function guardSteps(target: object, iterator: Steps, protocol: Protocol, session: Session): object {

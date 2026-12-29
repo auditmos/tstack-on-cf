@@ -13,9 +13,9 @@ import {
 
 // Which objects with a `Symbol.iterator` the walk guards as sync iterables
 // (#56): those seroval reads through that method when it sends them, and none
-// it sends by its class (an array, a `Map`, a `Set`, a typed array it knows, a
-// boxed string, …). Each row's answer is checked against seroval itself. And
-// one sync iterable reached twice is wrapped once, so it fails once.
+// it sends by its class (an array, a `Map`, a `Set`, a typed array, a boxed
+// string, …). Each row's answer is checked against seroval itself. And one
+// sync iterable reached twice is wrapped once, so it fails once.
 
 /** The request Start is serving; `getRequest()` returns it, as Start's request context would. */
 const serving = vi.hoisted(() => ({ request: new Request("https://app.test/") }));
@@ -49,20 +49,30 @@ function withIterator<T extends object>(target: T): T {
 	});
 }
 
-/** Whether seroval calls `value`'s `Symbol.iterator` when Start sends it. */
-function serovalReadsIterator(value: object): boolean {
+/** What seroval does when Start sends `value`: whether it calls its `Symbol.iterator`, and whether it refuses it. */
+function serovalSends(value: object): { readsIterator: boolean; refused: boolean } {
 	const iterate = (value as Iterable<unknown>)[Symbol.iterator];
-	let read = false;
+	const sends = { readsIterator: false, refused: false };
 	Object.defineProperty(value, Symbol.iterator, {
 		value(this: unknown) {
-			read = true;
+			sends.readsIterator = true;
 			return iterate.call(this);
 		},
 		configurable: true,
 		writable: true,
 	});
-	toCrossJSONStream({ v: value }, { refs: new Map(), plugins: PLUGINS, onParse: () => {} });
-	return read;
+	toCrossJSONStream(
+		{ v: value },
+		{
+			refs: new Map(),
+			plugins: PLUGINS,
+			onParse: () => {},
+			onError: () => {
+				sends.refused = true;
+			},
+		},
+	);
+	return sends;
 }
 
 /** Each typed array class this runtime has. */
@@ -74,7 +84,11 @@ const TYPED_ARRAYS = Object.getOwnPropertyNames(globalThis)
 			Object.getPrototypeOf(value) === Object.getPrototypeOf(Int8Array),
 	);
 
-/** The typed arrays seroval 1.6.7's `parseObjectPhase2` sends by their class. */
+/**
+ * The typed arrays seroval has a tag for (`getTypedArrayTag`,
+ * `getBigIntTypedArrayTag`). It takes any other for a typed array too
+ * (`ArrayBuffer.isView`), then refuses it: `Unknown TypedArray detected`.
+ */
 const SEROVAL_TYPED_ARRAYS = new Set([
 	"Int8Array",
 	"Int16Array",
@@ -93,6 +107,8 @@ class List extends Array<number> {}
 class Dict extends Map<number, number> {}
 class Members extends Set<number> {}
 class Bytes extends Uint8Array {}
+class Longs extends BigInt64Array {}
+class View extends DataView<ArrayBuffer> {}
 class Pairs {
 	*[Symbol.iterator](): Generator<number> {
 		yield 1;
@@ -108,7 +124,7 @@ class IterableError extends Error {
 const temporal = (globalThis as { Temporal?: { PlainDate: { from: (date: string) => object } } })
 	.Temporal;
 
-type Handling = "sent by its class" | "guarded";
+type Handling = "sent by its class" | "guarded" | "refused";
 
 /** Each kind of object with a `Symbol.iterator` method, and how a result holding one is sent. */
 const ITERABLES: [string, () => object, Handling][] = [
@@ -119,7 +135,7 @@ const ITERABLES: [string, () => object, Handling][] = [
 	...TYPED_ARRAYS.map((Typed): [string, () => object, Handling] => [
 		`a ${Typed.name}`,
 		() => new Typed(2),
-		SEROVAL_TYPED_ARRAYS.has(Typed.name) ? "sent by its class" : "guarded",
+		SEROVAL_TYPED_ARRAYS.has(Typed.name) ? "sent by its class" : "refused",
 	]),
 	["a String object", () => Object("ab"), "sent by its class"],
 	["a Number object with the method", () => withIterator(Object(1)), "sent by its class"],
@@ -155,7 +171,23 @@ const ITERABLES: [string, () => object, Handling][] = [
 	["a class instance with the method", () => new Pairs(), "guarded"],
 	["a Map subclass", () => new Dict([[1, 2]]), "guarded"],
 	["a Set subclass", () => new Members([1, 2]), "guarded"],
-	["a typed array subclass", () => new Bytes(2), "guarded"],
+	["a typed array subclass", () => new Bytes(2), "sent by its class"],
+	["a BigInt typed array subclass", () => new Longs(2), "sent by its class"],
+	[
+		"a DataView subclass with the method",
+		() => withIterator(new View(new ArrayBuffer(2))),
+		"sent by its class",
+	],
+	[
+		"a Map with a constructor property of its own",
+		() => Object.assign(new Map([[1, 2]]), { constructor: Object }),
+		"sent by its class",
+	],
+	[
+		"an object made from a Map, with the method: Object.create(map)",
+		() => withIterator(Object.create(new Map([[1, 2]]))),
+		"guarded",
+	],
 	["an array iterator: [1, 2].values()", () => [1, 2].values(), "guarded"],
 	["a Map iterator: map.entries()", () => new Map([[1, 2]]).entries(), "guarded"],
 	["a URLSearchParams", () => new URLSearchParams("a=1&b=2"), "guarded"],
@@ -175,8 +207,12 @@ describe("serverFnErrors on a result holding an object with a Symbol.iterator", 
 			const value = make();
 			const returned = (await callServerFn({ v: value })).result as Bag;
 
-			expect(serovalReadsIterator(make())).toBe(handling === "guarded");
-			if (handling === "sent by its class") {
+			expect(serovalSends(make())).toEqual({
+				readsIterator: handling === "guarded",
+				refused: handling === "refused",
+			});
+			if (handling !== "guarded") {
+				// Left as it is: what seroval does with it, a refusal too, is not the boundary's.
 				expect(returned.v).toBe(value);
 				return;
 			}

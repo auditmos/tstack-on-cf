@@ -25,12 +25,6 @@ describe("cloudflare.config.ts", () => {
 		expect(env.DATABASE_PASSWORD.type).toBe("secret");
 	});
 
-	it.each(MODES)("keeps the compatibility date of %s within 90 days", (mode) => {
-		const date = new Date(workerFor(mode).compatibilityDate);
-		const ageDays = (Date.now() - date.getTime()) / (24 * 60 * 60 * 1000);
-		expect(ageDays).toBeLessThan(90);
-	});
-
 	it.each(MODES)("enables observability with sampling configured for %s", (mode) => {
 		const { observability } = workerFor(mode);
 		expect(observability.enabled).toBe(true);

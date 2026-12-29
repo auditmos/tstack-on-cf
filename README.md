@@ -209,7 +209,7 @@ const secrets = {
 };
 
 const shared = {
-	compatibilityDate: "2026-11-17",
+	// …compatibilityDate, which a weekly job bumps
 	compatibilityFlags: ["nodejs_compat"],
 	entrypoint: "./src/server.ts",
 	// …observability

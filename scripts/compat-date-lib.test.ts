@@ -1,3 +1,4 @@
+import { describe, expect, it } from "vitest";
 import {
 	planCompatibilityDate,
 	readCompatibilityDate,
@@ -87,7 +88,7 @@ describe("planCompatibilityDate", () => {
 	const runtime = (compatibilityDate: string, version = "1.x") => ({ version, compatibilityDate });
 	const plan = (overrides: Partial<Parameters<typeof planCompatibilityDate>[0]>) =>
 		planCompatibilityDate({
-			current: "2026-05-25",
+			dates: ["2026-05-25"],
 			today: "2026-11-23",
 			runtimes: [runtime("2026-11-19")],
 			staleThresholdDays: 90,
@@ -98,7 +99,7 @@ describe("planCompatibilityDate", () => {
 		["at the threshold", "2026-08-25", 90],
 		["inside it", "2026-11-01", 22],
 	])("leaves a date %s alone", (_label, current, ageDays) => {
-		expect(plan({ current })).toEqual({ kind: "fresh", current, ageDays });
+		expect(plan({ dates: [current] })).toEqual({ kind: "fresh", current, ageDays });
 	});
 
 	it("bumps to today when every runtime supports it", () => {
@@ -156,10 +157,29 @@ describe("planCompatibilityDate", () => {
 		expect(() => plan({ runtimes: [] })).toThrow(/no workerd/);
 	});
 
+	// A repository with several Workers: one stale date is enough to move them all.
+	it("judges several dates by the oldest", () => {
+		expect(plan({ dates: ["2026-11-01", "2026-05-25", "2026-10-07"] })).toMatchObject({
+			kind: "bump",
+			current: "2026-05-25",
+			ageDays: 182,
+			target: "2026-11-19",
+		});
+		expect(plan({ dates: ["2026-11-01", "2026-10-07"] })).toEqual({
+			kind: "fresh",
+			current: "2026-10-07",
+			ageDays: 47,
+		});
+	});
+
+	it("throws with no date to plan for", () => {
+		expect(() => plan({ dates: [] })).toThrow(/no compatibilityDate/);
+	});
+
 	it.each([
 		["a runtime", { runtimes: [runtime("undefined")] }],
 		["today", { today: "2026-11-31" }],
-		["the current date", { current: "May 25" }],
+		["the current date", { dates: ["May 25"] }],
 	])("throws when %s is not a calendar day", (_label, overrides) => {
 		expect(() => plan(overrides)).toThrow(/not a YYYY-MM-DD/);
 	});

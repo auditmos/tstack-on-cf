@@ -1,11 +1,18 @@
 /**
  * Decides the weekly `compatibilityDate` bump. compat-date.ts does the I/O.
  *
+ * The same file in all four templates (tstack-on-cf, hono-on-cf, saas-on-cf,
+ * astro-on-cf): change one, change the others.
+ *
  * workerd refuses to start on a date past its own, so the target is the earlier
- * of today and the newest date the oldest installed workerd supports.
+ * of today and the newest date the oldest installed workerd supports. A
+ * repository with several Workers moves them together, to one date.
  */
 
-import { InvariantError } from "../src/core/errors";
+/** An input this module cannot reason about. The script exits on it. */
+export class CompatDateError extends Error {
+	override name = "CompatDateError";
+}
 
 interface WorkerdPackage {
 	version: string;
@@ -19,13 +26,14 @@ export interface Runtime {
 }
 
 interface PlanInput {
-	current: string;
+	/** The date of every cloudflare.config.ts in the repository. */
+	dates: readonly string[];
 	today: string;
 	runtimes: readonly Runtime[];
 	staleThresholdDays: number;
 }
 
-type CompatDatePlan =
+export type CompatDatePlan =
 	| { kind: "fresh"; current: string; ageDays: number }
 	| {
 			kind: "bump";
@@ -53,7 +61,7 @@ function dayOf(date: string, what: string): number {
 	const ms = /^\d{4}-\d{2}-\d{2}$/.test(date) ? Date.parse(`${date}T00:00:00Z`) : Number.NaN;
 	// Date.parse rolls 2026-02-30 over to March; the round trip catches it.
 	if (Number.isNaN(ms) || new Date(ms).toISOString().slice(0, 10) !== date) {
-		throw new InvariantError(`${what} is not a YYYY-MM-DD calendar day: ${JSON.stringify(date)}`);
+		throw new CompatDateError(`${what} is not a YYYY-MM-DD calendar day: ${JSON.stringify(date)}`);
 	}
 	return ms;
 }
@@ -62,8 +70,9 @@ function dayOf(date: string, what: string): number {
 export function readCompatibilityDate(source: string, file: string): string {
 	const dates = [...source.matchAll(DATE_LITERAL)].map((match) => match[2]);
 	const [date] = dates;
+	// The bump rewrites every match, so two would be moved together unread.
 	if (date === undefined || dates.length > 1) {
-		throw new InvariantError(
+		throw new CompatDateError(
 			`${file} has ${dates.length} compatibilityDate string literals, expected 1`,
 		);
 	}
@@ -87,34 +96,42 @@ function collectWorkerd(node: unknown, found: Map<string, WorkerdPackage>): void
 	}
 }
 
-/** Every workerd in the output of `pnpm ls workerd --depth 99 --json`, once each. */
+/** Every workerd in the output of `pnpm ls workerd -r --depth 99 --json`, once each. */
 export function workerdPackages(pnpmLsJson: string): WorkerdPackage[] {
 	let tree: unknown;
 	try {
 		tree = JSON.parse(pnpmLsJson);
 	} catch {
-		throw new InvariantError(`pnpm ls printed no JSON: ${pnpmLsJson.slice(0, 200) || "(empty)"}`);
+		throw new CompatDateError(`pnpm ls printed no JSON: ${pnpmLsJson.slice(0, 200) || "(empty)"}`);
 	}
 
 	const found = new Map<string, WorkerdPackage>();
 	collectWorkerd(tree, found);
 	// "Found none" must not read as "no limit".
 	if (found.size === 0) {
-		throw new InvariantError("pnpm ls found no workerd in the dependency tree");
+		throw new CompatDateError("pnpm ls found no workerd in the dependency tree");
 	}
 	return [...found.values()].sort((a, b) => a.version.localeCompare(b.version));
 }
 
-/** Whether to bump `compatibilityDate`, and to what. */
+/**
+ * Whether to bump `compatibilityDate`, and to what.
+ *
+ * The oldest of `dates` decides: it is the plan's `current`, and a bump brings
+ * every date behind the target up to it.
+ */
 export function planCompatibilityDate(input: PlanInput): CompatDatePlan {
-	const { current, today, runtimes, staleThresholdDays } = input;
+	const { dates, today, runtimes, staleThresholdDays } = input;
 	// NaN compares false against every age, which would mark every date stale.
 	if (!Number.isInteger(staleThresholdDays) || staleThresholdDays < 0) {
-		throw new InvariantError(
+		throw new CompatDateError(
 			`The stale threshold is not a whole number of days: ${staleThresholdDays}`,
 		);
 	}
-	const currentMs = dayOf(current, "compatibilityDate");
+	const [current] = dates
+		.map((date) => ({ date, ms: dayOf(date, "compatibilityDate") }))
+		.sort((a, b) => a.ms - b.ms);
+	if (!current) throw new CompatDateError("There is no compatibilityDate to plan for");
 	const todayMs = dayOf(today, "today");
 	const [oldest] = runtimes
 		.map((runtime) => ({
@@ -122,20 +139,34 @@ export function planCompatibilityDate(input: PlanInput): CompatDatePlan {
 			ms: dayOf(runtime.compatibilityDate, `workerd ${runtime.version} compatibilityDate`),
 		}))
 		.sort((a, b) => a.ms - b.ms);
-	if (!oldest) throw new InvariantError("There is no workerd to cap the date by");
+	if (!oldest) throw new CompatDateError("There is no workerd to cap the date by");
 
 	const daysOld = (ms: number) => Math.round((todayMs - ms) / DAY_MS);
-	const ageDays = daysOld(currentMs);
-	if (ageDays <= staleThresholdDays) return { kind: "fresh", current, ageDays };
+	const ageDays = daysOld(current.ms);
+	if (ageDays <= staleThresholdDays) return { kind: "fresh", current: current.date, ageDays };
 
 	const newestSupported = oldest.compatibilityDate;
 	const limitedBy = `workerd ${oldest.version}`;
-	if (oldest.ms <= currentMs) {
-		return { kind: "blocked", current, ageDays, newestSupported, limitedBy };
+	if (oldest.ms <= current.ms) {
+		return { kind: "blocked", current: current.date, ageDays, newestSupported, limitedBy };
 	}
 	if (oldest.ms >= todayMs) {
-		return { kind: "bump", current, target: today, ageDays, limitedBy: "today", stillStale: false };
+		return {
+			kind: "bump",
+			current: current.date,
+			target: today,
+			ageDays,
+			limitedBy: "today",
+			stillStale: false,
+		};
 	}
 	const stillStale = daysOld(oldest.ms) > staleThresholdDays;
-	return { kind: "bump", current, target: newestSupported, ageDays, limitedBy, stillStale };
+	return {
+		kind: "bump",
+		current: current.date,
+		target: newestSupported,
+		ageDays,
+		limitedBy,
+		stillStale,
+	};
 }

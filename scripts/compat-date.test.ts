@@ -1,8 +1,19 @@
+/**
+ * The same file in all four templates (tstack-on-cf, hono-on-cf, saas-on-cf,
+ * astro-on-cf): change one, change the others.
+ *
+ * Nothing here depends on today's date. How old the committed date may get is
+ * the weekly job's business; a test that failed on the calendar alone would turn
+ * every project made from the template red without a change to it.
+ */
+
 import { spawnSync } from "node:child_process";
 import {
 	chmodSync,
+	existsSync,
 	mkdirSync,
 	mkdtempSync,
+	readdirSync,
 	readFileSync,
 	realpathSync,
 	rmSync,
@@ -10,88 +21,124 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { installedRuntimes } from "./compat-date";
-import { readCompatibilityDate, replaceCompatibilityDate } from "./compat-date-lib";
+import { dirname, join, resolve } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { configFiles, installedRuntimes } from "./compat-date";
+import { readCompatibilityDate } from "./compat-date-lib";
 
-const ROOT = resolve(__dirname, "..");
-const DATED_FILES = ["cloudflare.config.ts", "README.md"];
+const ROOT = resolve(import.meta.dirname, "..");
+const CONFIGS = configFiles(ROOT);
 const STALE = "2025-01-01";
+const TODAY = new Date().toISOString().slice(0, 10);
+
+/** Tools that start a Worker locally, each through its own miniflare. */
+const LOCAL_TOOLS = ["cf", "@cloudflare/vite-plugin", "@cloudflare/vitest-plugin"];
 
 /**
- * The newest date each local tool accepts, read from the workerd its miniflare
- * launches. Resolving `workerd` from the tool itself is wrong: under pnpm that
- * finds the hoisted copy, which can be another version than the one that starts.
+ * The newest date each local tool of the package in `dir` accepts, read from the
+ * workerd its miniflare launches. Resolving `workerd` from the tool itself is
+ * wrong: under pnpm that finds the hoisted copy, which can be another version
+ * than the one that starts.
  */
-function launchedRuntimeDates(): Record<string, string> {
-	const from = (dir: string) => createRequire(join(realpathSync(dir), "package.json"));
-	const dates: Record<string, string> = {};
-	for (const tool of ["cf", "@cloudflare/vite-plugin", "@cloudflare/vitest-plugin"]) {
-		const entry = realpathSync(from(join(ROOT, "node_modules", tool)).resolve("miniflare"));
+function launchedRuntimeDates(dir: string): [tool: string, date: string][] {
+	const from = (path: string) => createRequire(join(realpathSync(path), "package.json"));
+	const dates: [string, string][] = [];
+	for (const tool of LOCAL_TOOLS) {
+		const toolDir = join(ROOT, dir, "node_modules", tool);
+		if (!existsSync(toolDir)) continue;
+		const entry = realpathSync(from(toolDir).resolve("miniflare"));
 		const marker = "/node_modules/miniflare/";
 		const miniflare = entry.slice(0, entry.lastIndexOf(marker) + marker.length - 1);
 		const workerd = from(miniflare)("workerd") as { compatibilityDate?: unknown };
-		dates[tool] = String(workerd.compatibilityDate);
+		dates.push([join(dir, "node_modules", tool), String(workerd.compatibilityDate)]);
 	}
 	return dates;
 }
 
-describe("the installed runtimes", () => {
-	const supported = installedRuntimes(ROOT).map((runtime) => runtime.compatibilityDate);
+/** Source files and READMEs under `dir`, skipping what is installed, built or hidden. */
+function sourceFiles(dir: string, found: string[] = []): string[] {
+	for (const entry of readdirSync(join(ROOT, dir), { withFileTypes: true })) {
+		const path = join(dir, entry.name);
+		if (entry.isDirectory()) {
+			const skipped = entry.name.startsWith(".") || ["node_modules", "dist"].includes(entry.name);
+			if (!skipped) sourceFiles(path, found);
+		} else if (/\.(m?[jt]sx?|jsonc?|toml)$|^README\.md$/.test(entry.name)) {
+			found.push(path);
+		}
+	}
+	return found;
+}
 
-	it.each(Object.entries(launchedRuntimeDates()))("include the one %s launches", (_tool, date) => {
-		expect(supported).toContain(date);
+describe("the committed compatibilityDate", () => {
+	const supported = installedRuntimes(ROOT).map((runtime) => runtime.compatibilityDate);
+	const launched = CONFIGS.flatMap((file) => launchedRuntimeDates(dirname(file)));
+
+	it("is capped by a list of runtimes that has the one each local tool launches", () => {
+		expect(launched.length).toBeGreaterThan(0);
+		expect(launched.filter(([, date]) => !supported.includes(date))).toEqual([]);
 	});
 
 	// workerd refuses to start on a date past its own, so a hand bump too far
-	// breaks `vite dev` and the worker tests. The bot caps only its own bumps.
-	it("all support the committed compatibilityDate", () => {
-		const config = readFileSync(join(ROOT, "cloudflare.config.ts"), "utf8");
-		const current = readCompatibilityDate(config, "cloudflare.config.ts");
+	// breaks the dev server and the worker tests. The bot caps only its own bumps.
+	it.each(CONFIGS)("in %s is one every installed runtime supports", (file) => {
+		const current = readCompatibilityDate(readFileSync(join(ROOT, file), "utf8"), file);
 		expect(supported.filter((date) => date < current)).toEqual([]);
+	});
+
+	// The bot moves the date in cloudflare.config.ts and nowhere else: a copy in a
+	// test runtime's config or a README stays behind and says something else.
+	it("is written in cloudflare.config.ts only", () => {
+		const dated = /\bcompatibility(Date|_date)\b["']?\s*[:=]\s*["']\d{4}-\d{2}-\d{2}["']/;
+		const copies = sourceFiles("")
+			.filter((file) => !CONFIGS.includes(file) && !/\.test\.[cm]?[jt]sx?$/.test(file))
+			.filter((file) => dated.test(readFileSync(join(ROOT, file), "utf8")));
+		expect(copies).toEqual([]);
 	});
 });
 
 const checkouts: string[] = [];
 
-/** The files the script edits, dated `date`, and a `pnpm` that lists one workerd. */
-function checkoutAt(date: string, workerdDate?: string): string {
-	const dir = mkdtempSync(join(realpathSync(tmpdir()), "compat-date-"));
-	checkouts.push(dir);
-	for (const file of DATED_FILES) {
-		const source = readFileSync(join(ROOT, file), "utf8");
-		writeFileSync(join(dir, file), replaceCompatibilityDate(source, date, file));
+/** A checkout with a config dated `date` in each of `dirs`, and a `pnpm` that lists one workerd. */
+function checkoutAt(dates: Record<string, string>, workerdDate?: string): string {
+	const root = mkdtempSync(join(realpathSync(tmpdir()), "compat-date-"));
+	checkouts.push(root);
+	for (const [dir, date] of Object.entries(dates)) {
+		mkdirSync(join(root, dir), { recursive: true });
+		writeFileSync(
+			join(root, dir, "cloudflare.config.ts"),
+			`export default {\n\t// compatibilityDate: "2020-01-01" was the first\n\tcompatibilityDate: "${date}",\n};\n`,
+		);
 	}
 
-	const path = join(dir, "workerd");
+	const path = join(root, "workerd");
 	mkdirSync(path);
 	writeFileSync(
 		join(path, "index.js"),
 		`module.exports = { compatibilityDate: "${workerdDate}" };`,
 	);
 	const dependencies = workerdDate ? { workerd: { version: "1.fake", path } } : {};
-	writeFileSync(join(dir, "ls.json"), JSON.stringify([{ name: "app", path: dir, dependencies }]));
-	mkdirSync(join(dir, "bin"));
-	writeFileSync(join(dir, "bin", "pnpm"), `#!/bin/sh\ncat "${dir}/ls.json"\n`);
-	chmodSync(join(dir, "bin", "pnpm"), 0o755);
-	return dir;
+	writeFileSync(join(root, "ls.json"), JSON.stringify([{ name: "app", path: root, dependencies }]));
+	mkdirSync(join(root, "bin"));
+	writeFileSync(join(root, "bin", "pnpm"), `#!/bin/sh\ncat "${root}/ls.json"\n`);
+	chmodSync(join(root, "bin", "pnpm"), 0o755);
+	return root;
 }
 
-/** Runs the script in `dir` as the workflow does. */
-function runScript(dir: string) {
-	const files = { GITHUB_OUTPUT: join(dir, "output"), GITHUB_STEP_SUMMARY: join(dir, "summary") };
+/** Runs the script in `root` as the workflow does. */
+function runScript(root: string, ...args: string[]) {
+	const files = { GITHUB_OUTPUT: join(root, "output"), GITHUB_STEP_SUMMARY: join(root, "summary") };
 	for (const file of Object.values(files)) writeFileSync(file, "");
 	const { status, stdout, stderr } = spawnSync(
 		join(ROOT, "node_modules/.bin/tsx"),
-		[join(ROOT, "scripts/compat-date.ts")],
+		[join(ROOT, "scripts/compat-date.ts"), ...args],
 		{
-			cwd: dir,
+			cwd: root,
 			encoding: "utf8",
 			env: {
 				...process.env,
 				...files,
-				PATH: `${join(dir, "bin")}:${process.env.PATH}`,
-				STALE_THRESHOLD_DAYS: "90",
+				PATH: `${join(root, "bin")}:${process.env.PATH}`,
+				STALE_THRESHOLD_DAYS: "60",
 			},
 			timeout: 30_000,
 			killSignal: "SIGKILL",
@@ -107,21 +154,21 @@ function runScript(dir: string) {
 	};
 }
 
-const datesIn = (dir: string): string[] =>
-	DATED_FILES.map((file) => readCompatibilityDate(readFileSync(join(dir, file), "utf8"), file));
+const dateIn = (root: string, dir = ""): string => {
+	const file = join(dir, "cloudflare.config.ts");
+	return readCompatibilityDate(readFileSync(join(root, file), "utf8"), file);
+};
 
 afterEach(() => {
-	for (const dir of checkouts.splice(0)) rmSync(dir, { recursive: true, force: true });
+	for (const root of checkouts.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
 describe("compat-date script", () => {
-	// The README quotes the config, and src/readme-truth.test.ts fails when they
-	// disagree: a bump of one alone would open a pull request that fails its CI.
-	it("moves a stale date in the config and the README to what the runtime supports", () => {
-		const dir = checkoutAt(STALE, "2025-06-01");
-		const run = runScript(dir);
+	it("moves a stale date to what the runtime supports", () => {
+		const root = checkoutAt({ "": STALE }, "2025-06-01");
+		const run = runScript(root);
 		expect(run.status, run.stderr).toBe(0);
-		expect(datesIn(dir)).toEqual(["2025-06-01", "2025-06-01"]);
+		expect(dateIn(root)).toBe("2025-06-01");
 		expect(run.outputs).toMatchObject({
 			bump: "true",
 			current: STALE,
@@ -129,55 +176,119 @@ describe("compat-date script", () => {
 			limited_by: "workerd 1.fake",
 		});
 		expect(run.stdout).toMatch(/^::warning title=compatibilityDate still stale::/m);
-		expect(run.summary).toContain("| workerd 1.fake | `2025-06-01` |");
+		expect(run.summary).toContain("| workerd 1.fake supports up to | `2025-06-01` |");
+	}, 40_000);
+
+	// Two Workers of one repository call each other: they run on one date.
+	it("brings every Worker of a monorepo to one date, and never moves one back", () => {
+		const root = checkoutAt(
+			{ "apps/api": STALE, "apps/web": "2025-03-01", "packages/edge": "2025-09-09" },
+			"2025-06-01",
+		);
+		const run = runScript(root);
+		expect(run.status, run.stderr).toBe(0);
+		expect(run.outputs).toMatchObject({ bump: "true", current: STALE, target: "2025-06-01" });
+		expect(dateIn(root, "apps/api")).toBe("2025-06-01");
+		expect(dateIn(root, "apps/web")).toBe("2025-06-01");
+		expect(dateIn(root, "packages/edge")).toBe("2025-09-09");
 	}, 40_000);
 
 	it("sets every step output the workflow reads", () => {
 		const workflow = readFileSync(join(ROOT, ".github/workflows/compat-date.yml"), "utf8");
 		const read = [...workflow.matchAll(/steps\.plan\.outputs\.(\w+)/g)].map((match) => match[1]);
-		const { outputs } = runScript(checkoutAt(STALE, "2025-06-01"));
+		const { outputs } = runScript(checkoutAt({ "": STALE }, "2025-06-01"));
 		expect(read).toContain("bump");
 		expect(read.filter((name) => !outputs[name ?? ""])).toEqual([]);
 	}, 40_000);
 
 	it("changes nothing while the date is fresh", () => {
-		const today = new Date().toISOString().slice(0, 10);
-		const dir = checkoutAt(today, "2025-06-01");
-		const run = runScript(dir);
+		const root = checkoutAt({ "": TODAY }, "2025-06-01");
+		const run = runScript(root);
 		expect(run.status, run.stderr).toBe(0);
-		expect(datesIn(dir)).toEqual([today, today]);
+		expect(dateIn(root)).toBe(TODAY);
 		expect(run.outputs.bump).toBe("false");
-		expect(run.stdout).not.toContain("::warning");
+		expect(run.stdout).not.toMatch(/^::(warning|error)/m);
 	}, 40_000);
 
-	// A red run every week would ask for a date nobody can set yet.
-	it("warns and stays green when no runtime supports a newer date", () => {
-		const dir = checkoutAt(STALE, STALE);
-		const run = runScript(dir);
-		expect(run.status, run.stderr).toBe(0);
-		expect(run.stdout).toMatch(
-			/^::warning title=compatibilityDate cannot move::.*workerd 1\.fake/m,
-		);
+	// Nothing else says the date has stopped moving: no test fails on its age.
+	it("fails the run when the date is stale and no runtime supports a newer one", () => {
+		const root = checkoutAt({ "": STALE }, STALE);
+		const run = runScript(root);
+		expect(run.status).toBe(1);
+		expect(run.stdout).toMatch(/^::error title=compatibilityDate cannot move::.*workerd 1\.fake/m);
 		expect(run.outputs.bump).toBe("false");
-		expect(datesIn(dir)).toEqual([STALE, STALE]);
+		expect(dateIn(root)).toBe(STALE);
 	}, 40_000);
 
-	it("fails and edits neither file when the README has no date to move", () => {
-		const dir = checkoutAt(STALE, "2025-06-01");
-		writeFileSync(join(dir, "README.md"), "# Template\n");
-		const run = runScript(dir);
+	it("with --check, edits nothing and exits 1 when a bump is due", () => {
+		const root = checkoutAt({ "": STALE }, "2025-06-01");
+		const run = runScript(root, "--check");
+		expect(run.status).toBe(1);
+		expect(run.stdout).toContain(`${STALE} (`);
+		expect(dateIn(root)).toBe(STALE);
+	}, 40_000);
+
+	it("fails and edits no config when one of them has no date to move", () => {
+		const root = checkoutAt({ "apps/api": STALE, "apps/web": STALE }, "2025-06-01");
+		writeFileSync(join(root, "apps/web/cloudflare.config.ts"), "export default {};\n");
+		const run = runScript(root);
 		expect(run.status).not.toBe(0);
-		expect(run.stderr).toContain("README.md has 0 compatibilityDate");
-		expect(readFileSync(join(dir, "cloudflare.config.ts"), "utf8")).toContain(STALE);
+		expect(run.stderr).toContain("apps/web/cloudflare.config.ts has 0 compatibilityDate");
+		expect(dateIn(root, "apps/api")).toBe(STALE);
 		expect(run.outputs.bump).not.toBe("true");
 	}, 40_000);
 
 	// No installed runtime must never read as "no limit".
 	it("fails without editing anything when no workerd is installed", () => {
-		const dir = checkoutAt(STALE);
-		const run = runScript(dir);
+		const root = checkoutAt({ "": STALE });
+		const run = runScript(root);
 		expect(run.status).not.toBe(0);
 		expect(run.stderr).toContain("found no workerd");
-		expect(datesIn(dir)).toEqual([STALE, STALE]);
+		expect(dateIn(root)).toBe(STALE);
 	}, 40_000);
+
+	it("fails when the repository has no cloudflare.config.ts", () => {
+		const run = runScript(checkoutAt({}, "2025-06-01"));
+		expect(run.status).not.toBe(0);
+		expect(run.stderr).toContain("No cloudflare.config.ts");
+	}, 40_000);
+});
+
+describe("compat-date workflow", () => {
+	const body = readFileSync(join(ROOT, ".github/workflows/compat-date.yml"), "utf8");
+	/** The workflow's steps, each as its own block of text, in the order they run. */
+	const steps = body.split(/\n(?= *- name:)/).slice(1);
+	const indexOf = (pattern: RegExp): number => steps.findIndex((step) => pattern.test(step));
+
+	const install = indexOf(/^\s*run: pnpm install --frozen-lockfile$/m);
+	const bump = indexOf(/^\s*run: pnpm exec tsx scripts\/compat-date\.ts$/m);
+	const openPr = indexOf(/uses: peter-evans\/create-pull-request@/);
+	const startCi = indexOf(/^\s*run: gh workflow run [\w-]+\.yml --ref chore\/compat-date-bump$/m);
+
+	// The script reads the installed workerd, so in a fresh checkout it needs
+	// node_modules before it runs, whether or not it ends up bumping.
+	it("installs dependencies before the script, on every run", () => {
+		expect(install).toBeGreaterThanOrEqual(0);
+		expect(install).toBeLessThan(bump);
+		expect(steps[install]).not.toMatch(/^\s*if:/m);
+	});
+
+	it("runs the script on every run, under the id later steps read", () => {
+		expect(steps[bump]).toMatch(/^\s*id: plan$/m);
+		expect(steps[bump]).not.toMatch(/^\s*if:/m);
+	});
+
+	// A check in the job that failed would end it before the pull request exists.
+	it("runs no check between the bump and the pull request", () => {
+		expect(openPr).toBe(bump + 1);
+		expect(steps[openPr]).toMatch(/^\s*if: steps\.plan\.outputs\.bump == 'true'$/m);
+		expect(steps[openPr]).toMatch(/^\s*branch: chore\/compat-date-bump$/m);
+	});
+
+	// A pull request GITHUB_TOKEN opened starts no CI run of its own.
+	it("starts CI on the pull request's branch", () => {
+		expect(startCi).toBeGreaterThan(openPr);
+		expect(steps[startCi]).toMatch(/^\s*if: steps\.pr\.outputs\.pull-request-operation == /m);
+		expect(body).toMatch(/^\s*actions: write\b/m);
+	});
 });

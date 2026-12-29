@@ -25,11 +25,6 @@
 	},
 	"permissions": {
 		"allow": [
-			"Bash(tail:*)",
-			"Bash(cat:*)",
-			"Bash(grep:*)",
-			"Bash(find:*)",
-			"Bash(ls:*)",
 			"WebFetch(domain:tanstack.com)",
 			"WebFetch(domain:react.dev)",
 			"WebFetch(domain:ui.shadcn.com)",
@@ -55,7 +50,6 @@
 			"Bash(pnpm run budget)",
 			"Bash(pnpm knip)",
 			"Bash(pnpm run knip)",
-			"Bash(pnpm view:*)",
 			"Bash(pnpm install)",
 			"Bash(pnpm cf-typegen)",
 			"Bash(pnpm run cf-typegen)",

@@ -1,3 +1,10 @@
+## [2.5.1](https://github.com/auditmos/tstack-on-cf/compare/v2.5.0...v2.5.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **ci:** open the weekly deps pull request before any check runs ([8ccfd12](https://github.com/auditmos/tstack-on-cf/commit/8ccfd122cf07977d1489b7d632819c81b10e5840))
+
 # [2.5.0](https://github.com/auditmos/tstack-on-cf/compare/v2.4.11...v2.5.0) (2026-12-22)
 
 

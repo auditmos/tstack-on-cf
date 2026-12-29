@@ -37,7 +37,7 @@ describe("Node version pin", () => {
 	});
 });
 
-// The file exists only because `allowBuilds` has to live in it. Uncommented, a
+// The file exists only because `allowBuilds` and `overrides` have to live in it. Uncommented, a
 // pnpm workspace file is a strong signal that this is a monorepo — and someone
 // who believes that structures their project around packages that do not exist.
 describe("pnpm-workspace.yaml", () => {

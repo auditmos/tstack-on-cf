@@ -1,8 +1,9 @@
 # This is NOT a monorepo. It declares no packages and never will.
 #
-# The file exists solely because `allowBuilds` — pnpm's approval list for
-# dependencies permitted to run install scripts — is only read from here.
-# Without it, pnpm asks about these four on every fresh install.
+# The file exists because pnpm reads two settings only from here: `allowBuilds`,
+# its approval list for dependencies permitted to run install scripts, and
+# `overrides`. Without `allowBuilds`, pnpm asks about these four on every fresh
+# install.
 #
 # Delete the file and the prompts come back; add a `packages:` key and you have
 # opted into a workspace this template is not laid out for.
@@ -11,3 +12,10 @@ allowBuilds:
   sharp: true
   simple-git-hooks: true
   workerd: true
+
+# drizzle-kit 0.31 loads its config through the deprecated @esbuild-kit, which
+# pins esbuild 0.18 (GHSA-67mh-4wv8-2f99, fixed in 0.25.0). This gives it the
+# range drizzle-kit itself declares, so both share one esbuild. Remove it once
+# drizzle-kit drops @esbuild-kit (1.0 does).
+overrides:
+  "@esbuild-kit/core-utils>esbuild": ^0.25.4

@@ -1,3 +1,10 @@
+## [2.5.2](https://github.com/auditmos/tstack-on-cf/compare/v2.5.1...v2.5.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **server-fn:** follow seroval 1.9's rules for what it sends by class ([1434f37](https://github.com/auditmos/tstack-on-cf/commit/1434f37e2ef4f139f1968fe727ffccbc8a044a72)), closes [#64](https://github.com/auditmos/tstack-on-cf/issues/64)
+
 ## [2.5.1](https://github.com/auditmos/tstack-on-cf/compare/v2.5.0...v2.5.1) (2026-12-29)
 
 

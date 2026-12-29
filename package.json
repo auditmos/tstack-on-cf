@@ -32,6 +32,7 @@
 		"release:dry": "semantic-release --dry-run",
 		"deps": "taze -r",
 		"deps:update": "taze -r -w --no-node-version",
+		"deps:sync": "tsx scripts/sync-seroval.ts && pnpm install --no-frozen-lockfile",
 		"deps:major": "taze -r major",
 		"deps:major:update": "taze -r major -w --no-node-version",
 		"db:generate:dev": "dotenvx run -f .dev.vars -- drizzle-kit generate --config drizzle-dev.config.ts",

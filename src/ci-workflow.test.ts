@@ -168,33 +168,56 @@ describe("bot pull requests get the same checks", () => {
 	});
 });
 
-// The weekly job validates its own bumps before opening a pull request. #40
-// passed every check it ran and still broke the build, because the job never
-// built and never looked at peers.
+// The weekly job checks nothing itself. A check that failed there ended the job
+// before the pull request existed, so nine Mondays' bumps reached nobody. The
+// pull request always opens, and CI (peers, types, build: what #40 needed) runs
+// on it, where a failure is a red check on a diff.
 describe("weekly deps job", () => {
 	const DEPS_WORKFLOW = resolve(WORKFLOWS, "deps-update.yml");
+	const body = readFileSync(DEPS_WORKFLOW, "utf8");
+	const commands = runCommands(DEPS_WORKFLOW);
 	const REFRESH = "pnpm install --no-frozen-lockfile";
+	const OPEN_PR = body.indexOf("uses: peter-evans/create-pull-request@");
 
-	it("checks peer dependencies once the bumped lockfile is resolved", () => {
-		const commands = runCommands(DEPS_WORKFLOW);
-		expect(commands.indexOf("pnpm peers check")).toBeGreaterThan(commands.indexOf(REFRESH));
+	it("bumps, resolves the lockfile, then syncs what follows the bumped packages", () => {
+		expect(commands.slice(0, 4)).toEqual([
+			"pnpm install --frozen-lockfile",
+			"pnpm run deps:update",
+			REFRESH,
+			"pnpm run --if-present deps:sync",
+		]);
 	});
 
-	// An install generates the worker types, and they track the installed cf
-	// version: checking before this one would check against the old runtime.
-	it("type-checks once the bumped packages are installed", () => {
-		const commands = runCommands(DEPS_WORKFLOW);
-		expect(commands).toContain(REFRESH);
-		expect(commands.indexOf("pnpm run types")).toBeGreaterThan(commands.indexOf(REFRESH));
-	});
-
-	// The build is the step #40 failed, and the only one the job skipped.
-	it("builds the bumped tree before handing the branch to CI", () => {
-		const commands = runCommands(DEPS_WORKFLOW);
-		const build = commands.indexOf("pnpm run build");
-		expect(build).toBeGreaterThan(commands.indexOf(REFRESH));
-		expect(build).toBeLessThan(
-			commands.findIndex((command) => command.startsWith("gh workflow run ci.yml")),
+	it("runs no check that could stop the pull request from opening", () => {
+		expect(OPEN_PR).toBeGreaterThan(0);
+		expect(body.slice(0, OPEN_PR)).not.toMatch(
+			/run:\s*pnpm (peers check|run (lint|lint:ci|types|test|test:coverage|knip|build|budget))\s*$/m,
 		);
+	});
+
+	// A personal token would make its owner the author, and GitHub requests no
+	// review from the author: CODEOWNERS' request is the email.
+	it("opens the pull request as github-actions[bot]", () => {
+		expect(body).toMatch(/^\s*token: \$\{\{ secrets\.GITHUB_TOKEN \}\}\s*$/m);
+		expect(body).not.toMatch(/secrets\.(?!GITHUB_TOKEN\b)\w+/);
+		expect(readFileSync(resolve(ROOT, ".github", "CODEOWNERS"), "utf8")).toMatch(/^\*\s+@\S+/m);
+	});
+
+	it("starts CI only after the pull request is open", () => {
+		expect(body.indexOf("gh workflow run ci.yml --ref chore/deps-update")).toBeGreaterThan(OPEN_PR);
+	});
+
+	// A review is requested once, when the pull request opens.
+	it("comments on a pull request it updated, so the owner hears of it again", () => {
+		expect(body).toMatch(
+			/if: steps\.pr\.outputs\.pull-request-operation == 'updated'\n(?:.*\n)*?\s*run: gh pr comment "\$PR_NUMBER"/,
+		);
+	});
+
+	// GitHub delays scheduled runs the most at minute 0.
+	it("is scheduled weekly, off the top of the hour", () => {
+		const cron = body.match(/- cron: "(\S+) (\S+) \* \* (\d)"/);
+		expect(cron).not.toBeNull();
+		expect(cron?.[1]).not.toBe("0");
 	});
 });

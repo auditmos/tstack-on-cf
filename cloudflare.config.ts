@@ -15,7 +15,7 @@ const secrets = {
 
 /** What every deployed Worker shares. A mode adds its name, vars and reachability. */
 const shared = {
-	compatibilityDate: "2026-11-17",
+	compatibilityDate: "2026-12-16",
 	compatibilityFlags: ["nodejs_compat"],
 	entrypoint: "./src/server.ts",
 	observability: {

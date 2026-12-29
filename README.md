@@ -120,6 +120,7 @@ A linked worktree does not get the gitignored secrets files. Run `pnpm install` 
 | `pnpm db:studio` | Open Drizzle Studio against dev |
 | `pnpm db:seed:{dev,staging,production}` | Run `scripts/seed.ts` against each env |
 | `pnpm deps` / `pnpm deps:update` | Check / apply dependency updates via taze |
+| `pnpm deps:report --dry-run` | List the major upgrades the weekly update leaves behind (the monthly `Deps report` job keeps them in one issue) |
 | `pnpm release` | semantic-release |
 
 All `db:*` scripts load secrets via `@dotenvx/dotenvx` from `.dev.vars`, `.dev.vars.staging`, or `.dev.vars.production`.

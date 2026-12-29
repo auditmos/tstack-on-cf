@@ -35,6 +35,7 @@
 		"deps:sync": "tsx scripts/sync-seroval.ts && pnpm install --no-frozen-lockfile",
 		"deps:major": "taze -r major",
 		"deps:major:update": "taze -r major -w --no-node-version",
+		"deps:report": "tsx scripts/deps-report.ts",
 		"db:generate:dev": "dotenvx run -f .dev.vars -- drizzle-kit generate --config drizzle-dev.config.ts",
 		"db:generate:staging": "dotenvx run -f .dev.vars.staging -- drizzle-kit generate --config drizzle-staging.config.ts",
 		"db:generate:production": "dotenvx run -f .dev.vars.production -- drizzle-kit generate --config drizzle-production.config.ts",

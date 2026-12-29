@@ -30,11 +30,21 @@ describe("CI workflow", () => {
 		expect(existsSync(CI_WORKFLOW)).toBe(true);
 	});
 
-	it("triggers on pull requests and on pushes to the default branch", () => {
+	// A push to main is a release, and release.yml calls this file for it: a
+	// `push` trigger here would run every check twice.
+	it("triggers on pull requests and when the release calls it, not on a push", () => {
 		const body = readFileSync(CI_WORKFLOW, "utf8");
-		expect(body).toMatch(/^\s*pull_request:/m);
-		expect(body).toMatch(/^\s*push:/m);
-		expect(body).toMatch(/branches:\s*\[\s*main\s*\]/);
+		expect(body).toMatch(/^ {2}pull_request:/m);
+		expect(body).toMatch(/^ {2}workflow_call:/m);
+		expect(body).not.toMatch(/^ {2}push:/m);
+	});
+
+	// The job's name is the status check a branch rule requires, the same in
+	// all four templates.
+	it("has one job, checks, named Checks", () => {
+		const jobs = readFileSync(CI_WORKFLOW, "utf8").split(/^jobs:\n/m)[1] ?? "";
+		expect(jobs.match(/^ {2}[\w-]+:$/gm)).toEqual(["  checks:"]);
+		expect(jobs).toMatch(/^ {2}checks:\n {4}name: Checks$/m);
 	});
 
 	// The gate is only as good as what it runs. Each of these is a distinct
@@ -119,8 +129,8 @@ describe("every workflow that installs dependencies", () => {
 describe("every workflow that type-checks", () => {
 	const typeChecking = workflowsWith(/run:\s*pnpm run types\s*$/m);
 
-	it("includes the CI and release jobs", () => {
-		expect(typeChecking).toEqual(expect.arrayContaining(["ci.yml", "release.yml"]));
+	it("includes the CI job", () => {
+		expect(typeChecking).toContain("ci.yml");
 	});
 
 	it("gets the worker types from an install", () => {
@@ -136,13 +146,25 @@ describe("every workflow that type-checks", () => {
 });
 
 describe("release workflow", () => {
-	// The other checks never run the bundler, so only a build stops a release of
-	// code that cannot be deployed.
-	it("builds before it releases", () => {
-		const commands = runCommands(resolve(WORKFLOWS, "release.yml"));
-		const build = commands.indexOf("pnpm run build");
-		expect(build).toBeGreaterThanOrEqual(0);
-		expect(build).toBeLessThan(commands.indexOf("npx semantic-release"));
+	const RELEASE_WORKFLOW = resolve(WORKFLOWS, "release.yml");
+	const body = readFileSync(RELEASE_WORKFLOW, "utf8");
+
+	// One list of checks for a merge and a release. The list this file used to
+	// repeat drifted: it released without the peer check and the bundle budget.
+	it("runs the CI workflow before it releases, and no check of its own", () => {
+		expect(body).toMatch(/^ {2}ci:\n {4}name: CI\n {4}uses: \.\/\.github\/workflows\/ci\.yml$/m);
+		expect(body).toMatch(/^ {2}release:\n {4}name: Release\n {4}needs: ci$/m);
+		expect(runCommands(RELEASE_WORKFLOW)).toEqual([
+			"pnpm install --frozen-lockfile",
+			"npx semantic-release",
+		]);
+	});
+
+	// The release job's token can push, and the checks run the repository's code.
+	it("gives the checks a read-only token", () => {
+		expect(body).toMatch(
+			/uses: \.\/\.github\/workflows\/ci\.yml\n {4}permissions:\n {6}contents: read$/m,
+		);
 	});
 });
 

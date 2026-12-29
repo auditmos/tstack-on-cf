@@ -2,21 +2,24 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
   # Reachable via `gh workflow run ci.yml --ref <branch>`. A GITHUB_TOKEN-created
   # pull request does get a `pull_request` run, but GitHub parks it in
   # `action_required` until someone clicks approve. workflow_dispatch is an
   # explicit exception to that gate, so the bot workflows use it to get the same
   # checks executed without waiting on a human.
   workflow_dispatch:
+  # release.yml calls this file, so a merge and a release pass one list of checks.
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # `github.workflow` is the caller's name when release.yml calls this file, so a
+  # release's checks never share a group with a CI run on the same ref.
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  # A push to main is a release: its checks always finish.
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   # Future-proof: opt into Node 24 for JS actions before GH forces it (2026-06-02 default, 2026-09-16 hard cutoff)
@@ -26,13 +29,15 @@ env:
   SKIP_SIMPLE_GIT_HOOKS: "1"
 
 jobs:
-  verify:
-    name: Lint, types, tests, knip, build, bundle budget
+  checks:
+    name: Checks
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -69,5 +74,5 @@ jobs:
       - name: Build
         run: pnpm run build
 
-      - name: Check bundle budget
+      - name: Bundle budget
         run: pnpm run budget

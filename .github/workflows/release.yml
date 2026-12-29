@@ -1,5 +1,8 @@
 name: Release
 
+# The same file in tstack-on-cf, saas-on-cf and astro-on-cf; hono-on-cf adds the
+# steps that start its deploys. Change one, change the others.
+
 on:
   push:
     branches: [main]
@@ -21,8 +24,17 @@ env:
   SKIP_SIMPLE_GIT_HOOKS: "1"
 
 jobs:
+  # The checks a pull request gets, from the same file: nothing is released
+  # that a pull request would not have been allowed to merge.
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   release:
     name: Release
+    needs: ci
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -44,26 +56,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Lint
-        run: pnpm run lint:ci
-
-      - name: Type check
-        run: pnpm run types
-
-      - name: Test
-        run: pnpm run test
-
-      - name: Knip
-        run: pnpm run knip
-
-      # Never release a tree that does not build, even if every check above passed.
-      - name: Build
-        run: pnpm run build
-
       # Runs semantic-release. Conventional Commits → version bump:
       #   feat:                                            → minor
       #   fix: / perf: / revert: / refactor:               → patch
-      #   BREAKING CHANGE: footer (or `!` after type)      → major
+      #   BREAKING CHANGE: footer                          → major
+      #     (a `!` after the type is not read: `feat!:` alone releases nothing)
       #   docs: / chore: / ci: / style: / test: / build:   → no release
       # Full rule set in .releaserc.json (commit-analyzer plugin).
       - name: Release

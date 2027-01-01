@@ -24,21 +24,23 @@ which skips them when **all** of this holds:
 
 1. The pushed commit is the merge commit of exactly one merged pull request, and
    that pull request is not from a fork.
-2. Every CI run on that pull request's last commit passed. Runs that never
-   started or were cancelled do not count for or against it, but at least one
-   has to have passed.
+2. Every CI run on that pull request's last commit passed, and there is at least
+   one. Only a run that never started, as a bot's without approval, is ignored.
 3. One of those runs tested the same git tree as the pushed commit. A tree is the
    hash of every file, so the same tree means the same files.
+4. Those runs can be no other pull request's: the base never changed, and no other
+   branch or pull request had the same commit. A run names its tree by the `ci.yml`
+   of its own merge, so one into a branch with a weaker `ci.yml` proves nothing.
 
 Each green CI run says what it tested in the name of the last step of `Checks`:
 `Tested tree <hash>`. The hash is of what the run checked out, which for a pull
 request is its merge with `main` at that moment. If `main` moved before the merge,
 the trees differ and the checks run.
 
-**Anything unclear runs every check:** a direct push, a pull request from a fork,
-an API error, a run still going, a commit that passed once and failed once, a run
-that names no tree, or a `Plan` job that failed. `Release` needs green checks or
-that one clear answer. A direct push waits about 10 seconds for `Plan` first.
+**Anything unclear runs every check:** a direct push, an API error, a run that is
+still going, failed or was cancelled, even beside a green one, or a `Plan` job that
+failed. `Release` needs green checks or that one clear answer. A direct push waits
+about 10 seconds for `Plan` first.
 
 `release.yml`, `scripts/tested-tree.ts` and its test are the same in all five
 templates (tstack-on-cf, hono-on-cf, saas-on-cf, astro-on-cf, effect-on-cf), but for

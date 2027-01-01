@@ -71,16 +71,18 @@ describe("CI workflow", () => {
 		expect(body).toMatch(/^ {6}fail-fast: false$/m);
 	});
 
-	// scripts/tested-tree.ts looks the artifact up by this name.
-	it("writes down the tree it tested, after the gate and never for a release", () => {
+	// scripts/tested-tree.ts trusts the tree a run names, so only the gate may name it.
+	it("names the tree it tested in the gate, after every check passed", () => {
 		const body = readFileSync(CI_WORKFLOW, "utf8");
-		const upload = body.indexOf(`name: tested-tree-\${{ needs.static.outputs.tree }}`);
+		const gate = body.slice(body.search(/^ {2}checks:$/m));
+		const passed = gate.indexOf('run: test "$RESULTS"');
+		const checkout = gate.indexOf("uses: actions/checkout@");
+		const read = gate.indexOf("git rev-parse 'HEAD^{tree}'");
 
-		expect(upload).toBeGreaterThan(body.indexOf('run: test "$RESULTS"'));
-		expect(runCommands(CI_WORKFLOW)).toContain(
-			`echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"`,
-		);
-		expect(body.match(/^ {8}if: github\.event_name != 'push'$/gm)).toHaveLength(2);
+		expect(passed).toBeGreaterThan(0);
+		expect(checkout).toBeGreaterThan(passed);
+		expect(read).toBeGreaterThan(checkout);
+		expect(gate.indexOf("- name: Tested tree ")).toBeGreaterThan(read);
 	});
 
 	// The gate is only as good as what it runs. Each of these is a distinct

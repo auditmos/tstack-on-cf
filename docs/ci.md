@@ -10,7 +10,7 @@ decisions the workflows make on their own. Nothing here deploys: that is
 | --- | ---- | --------- |
 | `Static checks` | peers, lint, types, knip, build, bundle budget | nothing |
 | `Tests 1/2`, `Tests 2/2` | half of the test files each | nothing |
-| `Checks` | fails unless every job above passed | all of them |
+| `Checks` | fails unless every job above passed, then names the tree they tested | all of them |
 | `Plan` (push to `main`) | decides whether the checks run again | nothing |
 | `Release` (push to `main`) | semantic-release | `Plan`, and the checks if they ran |
 
@@ -19,23 +19,33 @@ decisions the workflows make on their own. Nothing here deploys: that is
 ## When a push to main skips the checks
 
 A merge used to run every check a second time on the files the pull request had
-just been checked on. `scripts/tested-tree.ts` skips them when **all** of this holds:
+just been checked on. Now the `Plan` job of `release.yml` runs `scripts/tested-tree.ts`,
+which skips them when **all** of this holds:
 
-1. The pushed commit is the merge commit of exactly one merged pull request.
-2. Every CI run on that pull request's last commit passed. Runs that never
-   started or were cancelled do not count for or against it, but at least one
-   has to have passed.
+1. The pushed commit is the merge commit of exactly one merged pull request, and
+   that pull request is not from a fork.
+2. Every CI run on that pull request's last commit passed, and there is at least
+   one. Only a run that never started, as a bot's without approval, is ignored.
 3. One of those runs tested the same git tree as the pushed commit. A tree is the
    hash of every file, so the same tree means the same files.
+4. Those runs can be no other pull request's: the base never changed, no run is of
+   another branch or older than the pull request, and no other pull request from the
+   same branch was open at the same time. A run names its tree by the `ci.yml` of its
+   own merge, so one into a branch with a weaker `ci.yml` proves nothing.
 
-Each green CI run proves the third point with an artifact named
-`tested-tree-<hash>`, kept for 30 days. The hash is of what the run checked out,
-which for a pull request is its merge with `main` at that moment. If `main` moved
-before the merge, the trees differ and the checks run.
+Each green CI run says what it tested in the name of the last step of `Checks`:
+`Tested tree <hash>`. The hash is of what the run checked out, which for a pull
+request is its merge with `main` at that moment. If `main` moved before the merge,
+the trees differ and the checks run.
 
-**Anything unclear runs every check:** a direct push, an API error, an expired
-artifact, a run still going, a commit that passed once and failed once, or a
-`Plan` job that failed. `Release` needs green checks or that one clear answer.
+**Anything unclear runs every check:** a direct push, an API error, a run that is
+still going, failed or was cancelled, even beside a green one, or a `Plan` job that
+failed. `Release` needs green checks or that one clear answer. A direct push waits
+about 10 seconds for `Plan` first.
+
+`release.yml`, `scripts/tested-tree.ts` and its test are the same in all five
+templates (tstack-on-cf, hono-on-cf, saas-on-cf, astro-on-cf, effect-on-cf), but for
+the test runner effect-on-cf imports. Change one, change the others.
 
 To force the checks on `main`, run `gh workflow run ci.yml --ref main`.
 

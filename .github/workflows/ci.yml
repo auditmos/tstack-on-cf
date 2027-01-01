@@ -34,18 +34,11 @@ jobs:
     name: Static checks
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    outputs:
-      tree: ${{ steps.tree.outputs.tree }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-
-      # The files every job of this run checks: they all check out one commit.
-      - name: Name the tree
-        id: tree
-        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
@@ -128,19 +121,18 @@ jobs:
           RESULTS: ${{ needs.static.result }} ${{ needs.tests.result }}
         run: test "$RESULTS" = "success success"
 
-      # Tells release.yml which files passed, by the artifact's name alone
-      # (scripts/tested-tree.ts). A release's own checks have nobody to tell.
-      - name: Write down the tested tree
-        if: github.event_name != 'push'
-        env:
-          TREE: ${{ needs.static.outputs.tree }}
-        run: echo "$TREE" > "$RUNNER_TEMP/tested-tree"
-
-      - name: Keep the tested tree
-        if: github.event_name != 'push'
-        uses: actions/upload-artifact@v7
+      # Every job of a run checks out the same commit, so this is the tree they tested.
+      - name: Checkout
+        uses: actions/checkout@v7
         with:
-          name: tested-tree-${{ needs.static.outputs.tree }}
-          path: ${{ runner.temp }}/tested-tree
-          retention-days: 30
-          overwrite: true
+          persist-credentials: false
+
+      # release.yml skips the checks of a push whose files this run tested, and
+      # scripts/tested-tree.ts reads the tree from the name of the next step:
+      # change one, change the other.
+      - name: Read the tested tree
+        id: tree
+        run: echo "sha=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
+
+      - name: Tested tree ${{ steps.tree.outputs.sha }}
+        run: echo "A push of this tree to main skips these checks."

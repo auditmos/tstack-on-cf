@@ -13,6 +13,7 @@ re-derives either from scratch.
 | Runbook | Summary |
 | ------- | ------- |
 | [Release & rollback](./release-runbook.md) | The manual release sequence per environment, why it is manual, and how to recover from a bad one |
+| [CI and release checks](./ci.md) | What each job checks, when a merge skips the checks it already passed, and how the tests are split |
 
 ## Decisions
 

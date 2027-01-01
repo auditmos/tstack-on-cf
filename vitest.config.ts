@@ -1,6 +1,7 @@
 import { resolve } from "node:path";
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
+import { MeasuredSequencer } from "./scripts/test-sequencer.ts";
 
 const alias = { "@": resolve(import.meta.dirname, "src") };
 
@@ -36,6 +37,8 @@ const stubAppEntry = () => ({
 
 export default defineConfig({
 	test: {
+		// Slowest file first, and shards of equal time for CI.
+		sequence: { sequencer: MeasuredSequencer },
 		projects: [
 			// Configuration and documentation invariants. No runtime needed, so
 			// paying for one would only slow them down.

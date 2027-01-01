@@ -39,17 +39,53 @@ describe("CI workflow", () => {
 		expect(body).not.toMatch(/^ {2}push:/m);
 	});
 
-	// The job's name is the status check a branch rule requires, the same in
-	// all five templates.
-	it("has one job, checks, named Checks", () => {
+	// `Checks` is the status check a branch rule requires, the same name in all
+	// five templates. It stands for every other job, so it has to wait for each
+	// of them, and to run when one fails: GitHub counts a skipped check as passed.
+	it("ends in one job, named Checks, that needs every other job to have passed", () => {
 		const jobs = readFileSync(CI_WORKFLOW, "utf8").split(/^jobs:\n/m)[1] ?? "";
-		expect(jobs.match(/^ {2}[\w-]+:$/gm)).toEqual(["  checks:"]);
-		expect(jobs).toMatch(/^ {2}checks:\n {4}name: Checks$/m);
+		const ids = [...jobs.matchAll(/^ {2}([\w-]+):$/gm)].map((match) => match[1] ?? "");
+		const others = ids.filter((id) => id !== "checks");
+		const gate = jobs.slice(jobs.search(/^ {2}checks:$/m));
+
+		expect(others.length).toBeGreaterThan(0);
+		expect(gate).toMatch(/^ {2}checks:\n {4}name: Checks\n/);
+		expect(gate).toContain(`\n    needs: [${others.join(", ")}]\n    if: always()\n`);
+		expect(gate).toContain(
+			`RESULTS: ${others.map((id) => `\${{ needs.${id}.result }}`).join(" ")}\n`,
+		);
+		expect(runCommands(CI_WORKFLOW)).toContain(
+			`test "$RESULTS" = "${others.map(() => "success").join(" ")}"`,
+		);
+		expect(jobs).not.toMatch(/continue-on-error/);
+	});
+
+	it("runs every shard of the tests, and lets each one finish", () => {
+		const body = readFileSync(CI_WORKFLOW, "utf8");
+		const shards = (body.match(/^ {8}shard: \[(.+)\]$/m)?.[1] ?? "").split(", ").map(Number);
+
+		expect(shards).toEqual(shards.map((_shard, index) => index + 1));
+		expect(runCommands(CI_WORKFLOW)).toContain(
+			`pnpm run test --shard=\${{ matrix.shard }}/${shards.length}`,
+		);
+		expect(body).toMatch(/^ {6}fail-fast: false$/m);
+	});
+
+	// scripts/tested-tree.ts looks the artifact up by this name.
+	it("writes down the tree it tested, after the gate and never for a release", () => {
+		const body = readFileSync(CI_WORKFLOW, "utf8");
+		const upload = body.indexOf(`name: tested-tree-\${{ needs.static.outputs.tree }}`);
+
+		expect(upload).toBeGreaterThan(body.indexOf('run: test "$RESULTS"'));
+		expect(runCommands(CI_WORKFLOW)).toContain(
+			`echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"`,
+		);
+		expect(body.match(/^ {8}if: github\.event_name != 'push'$/gm)).toHaveLength(2);
 	});
 
 	// The gate is only as good as what it runs. Each of these is a distinct
 	// failure class a change can introduce.
-	it.each(["lint:ci", "types", "test", "knip", "build"])("runs pnpm %s", (script) => {
+	it.each(["lint:ci", "types", "knip", "build"])("runs pnpm %s", (script) => {
 		const runSteps = readFileSync(CI_WORKFLOW, "utf8")
 			.split("\n")
 			.filter((line) => /^\s*run:\s/.test(line));
@@ -152,12 +188,67 @@ describe("release workflow", () => {
 	// One list of checks for a merge and a release. The list this file used to
 	// repeat drifted: it released without the peer check and the bundle budget.
 	it("runs the CI workflow before it releases, and no check of its own", () => {
-		expect(body).toMatch(/^ {2}ci:\n {4}name: CI\n {4}uses: \.\/\.github\/workflows\/ci\.yml$/m);
-		expect(body).toMatch(/^ {2}release:\n {4}name: Release\n {4}needs: ci$/m);
+		expect(body).toMatch(
+			/^ {2}ci:\n {4}name: CI\n {4}needs: plan\n {4}if: .+\n {4}uses: \.\/\.github\/workflows\/ci\.yml$/m,
+		);
+		expect(body).toMatch(/^ {2}release:\n {4}name: Release\n {4}needs: \[plan, ci\]$/m);
 		expect(runCommands(RELEASE_WORKFLOW)).toEqual([
+			"node scripts/tested-tree.ts",
 			"pnpm install --frozen-lockfile",
 			"npx semantic-release",
 		]);
+	});
+
+	/** Whether `job`'s own `if:` lets it run. The expressions read the same in JavaScript. */
+	function runs(
+		job: "ci" | "release",
+		plan: { result: string; tested?: string },
+		ci = "",
+		cancelled = false,
+	): boolean {
+		const condition = body.match(
+			new RegExp(`^  ${job}:\\n(?:    .*\\n)*?    if: \\$\\{\\{ (.+) \\}\\}$`, "m"),
+		)?.[1];
+		const needs = {
+			plan: { result: plan.result, outputs: { tested: plan.tested ?? "" } },
+			ci: { result: ci },
+		};
+		return new Function("needs", "cancelled", `return ${condition};`)(needs, () => cancelled);
+	}
+
+	const TESTED = { result: "success", tested: "true" };
+
+	it("skips the checks, and still releases, only when the plan says the tree is tested", () => {
+		expect(runs("ci", TESTED)).toBe(false);
+		expect(runs("release", TESTED, "skipped")).toBe(true);
+	});
+
+	it.each([
+		["says it is not tested", { result: "success", tested: "false" }],
+		["says nothing", { result: "success" }],
+		["failed", { result: "failure" }],
+		["failed after it said tested", { result: "failure", tested: "true" }],
+		["was skipped", { result: "skipped" }],
+	])("runs every check when the plan %s, and releases only if they pass", (_case, plan) => {
+		expect(runs("ci", plan)).toBe(true);
+		expect(runs("release", plan, "success")).toBe(true);
+		for (const ci of ["failure", "cancelled", "skipped"]) {
+			expect(runs("release", plan, ci)).toBe(false);
+		}
+	});
+
+	it("releases nothing once the run is cancelled, or when checks that ran did not pass", () => {
+		expect(runs("release", TESTED, "skipped", true)).toBe(false);
+		expect(runs("release", TESTED, "failure")).toBe(false);
+	});
+
+	// The plan runs the repository's code too, and only has to read.
+	it("gives the plan a read-only token", () => {
+		const plan = body.slice(body.search(/^ {2}plan:$/m), body.search(/^ {2}ci:$/m));
+		expect(plan).toMatch(
+			/^ {4}permissions:\n {6}actions: read\n {6}contents: read\n {6}pull-requests: read\n {4}outputs:$/m,
+		);
+		expect(plan).toContain("persist-credentials: false");
 	});
 
 	// The release job's token can push, and the checks run the repository's code.

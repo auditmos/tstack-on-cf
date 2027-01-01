@@ -40,9 +40,9 @@ function lintedFiles(root: string): string[] {
 	return files;
 }
 
-/** `file:line` of every comment TypeScript obeys as `@ts-ignore`, in the files Biome lints. */
-function tsIgnores(root: string): string[] {
-	return lintedFiles(root)
+/** `file:line` of every comment in `files` that TypeScript obeys as `@ts-ignore`. */
+function tsIgnores(root: string, files: string[]): string[] {
+	return files
 		.filter((file) => EXTENSIONS.some((extension) => file.endsWith(extension)))
 		.flatMap((file) => {
 			const text = readFileSync(join(root, file), "utf8");
@@ -178,8 +178,8 @@ describe("@ts-ignore as TypeScript reads it", () => {
 			mkdirSync(dirname(file), { recursive: true });
 			writeFileSync(file, probe.source);
 		}
-		flagged = tsIgnores(sandbox);
-	});
+		flagged = tsIgnores(sandbox, lintedFiles(sandbox));
+	}, 40_000);
 
 	afterAll(() => {
 		rmSync(sandbox, { recursive: true, force: true });
@@ -196,8 +196,11 @@ describe("@ts-ignore as TypeScript reads it", () => {
 		},
 	);
 
+	// Biome reads the whole repository once here; the limit outlasts the 30 s its child may take.
 	it("is absent from every file Biome lints in this repository", () => {
-		expect(lintedFiles(ROOT)).toContain("src/ts-ignore.test.ts");
-		expect(tsIgnores(ROOT)).toEqual([]);
-	});
+		const files = lintedFiles(ROOT);
+
+		expect(files).toContain("src/ts-ignore.test.ts");
+		expect(tsIgnores(ROOT, files)).toEqual([]);
+	}, 40_000);
 });

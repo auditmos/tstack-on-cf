@@ -9,6 +9,7 @@
 
 ## Docs
 
+- [CI and release checks](docs/ci.md): What each job runs, when a merge skips the checks, how the tests are split
 - [Release & rollback runbook](docs/release-runbook.md): Release sequence per environment, verification, rollback, gradual rollout
 
 ### Decisions

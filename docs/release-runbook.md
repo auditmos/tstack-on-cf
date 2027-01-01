@@ -30,9 +30,10 @@ though it worked. The failure would surface on someone else's first release.
 The gap that leaves is real. It is a documentation gap, and this document closes
 it. What compensates for the missing automation is:
 
-- **CI on every pull request, and again on every push to `main` before the
-  release** — `pnpm peers check`, `pnpm lint:ci`, `pnpm types`, `pnpm test`,
-  `pnpm knip`, `pnpm build` and `pnpm budget`. Nothing below is a substitute for
+- **CI on every pull request, and on every push to `main` before the release,
+  unless the pull request's run already passed on [exactly those files](./ci.md)**
+  — `pnpm peers check`, `pnpm lint:ci`, `pnpm types`, `pnpm test`, `pnpm knip`,
+  `pnpm build` and `pnpm budget`. Nothing below is a substitute for
   a green pipeline; check it before you start.
 - **The deploy-time secret check** described under
   [Once per environment: secrets](#once-per-environment-secrets). It is the one

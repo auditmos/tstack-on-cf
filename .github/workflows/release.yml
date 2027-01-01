@@ -1,7 +1,8 @@
 name: Release
 
 # The same file in tstack-on-cf, saas-on-cf, astro-on-cf, effect-on-cf and
-# hono-on-cf. Change one, change the others.
+# hono-on-cf, but for the `plan` job and what reads it, so far only here.
+# Change one, change the others.
 
 on:
   push:
@@ -24,17 +25,50 @@ env:
   SKIP_SIMPLE_GIT_HOOKS: "1"
 
 jobs:
+  # Did the merged pull request's CI pass on exactly these files? docs/ci.md
+  plan:
+    name: Plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      tested: ${{ steps.plan.outputs.tested }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Look for a green run on this tree
+        id: plan
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/tested-tree.ts
+
   # The checks a pull request gets, from the same file: nothing is released
-  # that a pull request would not have been allowed to merge.
+  # that a pull request would not have been allowed to merge. Skipped only on a
+  # clear "already tested": a plan that failed or said nothing runs them.
   ci:
     name: CI
+    needs: plan
+    if: ${{ !cancelled() && !(needs.plan.result == 'success' && needs.plan.outputs.tested == 'true') }}
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
 
   release:
     name: Release
-    needs: ci
+    needs: [plan, ci]
+    if: ${{ !cancelled() && (needs.ci.result == 'success' || (needs.ci.result == 'skipped' && needs.plan.result == 'success' && needs.plan.outputs.tested == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

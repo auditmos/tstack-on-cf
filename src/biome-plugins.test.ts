@@ -13,38 +13,89 @@ const BIOME = join(ROOT, "node_modules/.bin/biome");
 // Probes run against copies of biome.json and .biome-plugins in a scratch
 // directory: plugins are scoped by path, and a probe written into src/ would be
 // read by the tests that scan the source tree.
+//
+// Starting Biome costs far more than linting a probe, so the tests register
+// their probes while they are collected and one run lints them all.
 let sandbox = "";
+
+const probes = new Map<string, string>();
+const reported = new Map<string, Diagnostic[]>();
 
 beforeAll(() => {
 	sandbox = mkdtempSync(join(tmpdir(), "biome-plugins-"));
 	cpSync(join(ROOT, "biome.json"), join(sandbox, "biome.json"));
 	cpSync(join(ROOT, ".biome-plugins"), join(sandbox, ".biome-plugins"), { recursive: true });
+	for (const [path, source] of probes) {
+		const file = join(sandbox, path);
+		mkdirSync(dirname(file), { recursive: true });
+		writeFileSync(file, source);
+	}
+	const { stdout } = spawnSync(
+		BIOME,
+		["lint", "--reporter=json", "--max-diagnostics=none", ...probes.keys()],
+		{ cwd: sandbox, encoding: "utf8", timeout: 30_000, killSignal: "SIGKILL" },
+	);
+	const { summary, diagnostics } = JSON.parse(stdout) as Report;
+	// A probe Biome skipped would read as one it found nothing wrong with.
+	expect(summary.unchanged).toBe(probes.size);
+	expect(summary.diagnosticsNotPrinted).toBe(0);
+	for (const diagnostic of diagnostics) {
+		const { path } = diagnostic.location;
+		expect(probes.has(path)).toBe(true);
+		reported.set(path, [...(reported.get(path) ?? []), diagnostic]);
+	}
 });
 
 afterAll(() => {
 	rmSync(sandbox, { recursive: true, force: true });
 });
 
-type Diagnostic = { category: string; severity: string; message: string };
-type Report = { diagnostics: Diagnostic[] };
+type Diagnostic = {
+	category: string;
+	severity: string;
+	message: string;
+	location: { path: string };
+};
+type Report = {
+	summary: { unchanged: number; diagnosticsNotPrinted: number };
+	diagnostics: Diagnostic[];
+};
 
-function lint(relPath: string, source: string): Diagnostic[] {
-	const file = join(sandbox, relPath);
-	mkdirSync(dirname(file), { recursive: true });
-	writeFileSync(file, source);
-	const result = spawnSync(BIOME, ["lint", "--reporter=json", relPath], {
-		cwd: sandbox,
-		encoding: "utf8",
-		timeout: 30_000,
-		killSignal: "SIGKILL",
-	});
-	return (JSON.parse(result.stdout) as Report).diagnostics;
+/**
+ * Registers a probe and returns what Biome reported on it, for a test to call.
+ * A path named `probe` gets a number (`probe-7.test.ts`), which no glob in
+ * biome.json tells apart; any other path is one biome.json names exactly.
+ */
+function lint(relPath: string, source: string): () => Diagnostic[] {
+	const path = relPath.replace(/\/probe\./, `/probe-${probes.size}.`);
+	if (probes.has(path)) throw new Error(`Two probes at ${path}`);
+	probes.set(path, source);
+	return () => reported.get(path) ?? [];
 }
 
-function pluginMessages(relPath: string, source: string): string[] {
-	return lint(relPath, source)
-		.filter((d) => d.category === "plugin")
-		.map((d) => d.message);
+function pluginMessages(relPath: string, source: string): () => string[] {
+	const diagnostics = lint(relPath, source);
+	return () =>
+		diagnostics()
+			.filter((d) => d.category === "plugin")
+			.map((d) => d.message);
+}
+
+/** `it.each` rows that keep their title's argument first and add the probe's messages. */
+function withMessages<T>(
+	rows: readonly T[],
+	relPath: string,
+	source: (row: T) => string,
+): [T, () => string[]][] {
+	return rows.map((row) => [row, pluginMessages(relPath, source(row))]);
+}
+
+/** The same for rows of a path and the reason it is exempt. */
+function atPaths(
+	rows: readonly [path: string, reason: string][],
+	source: string,
+): [string, string, () => string[]][] {
+	return rows.map(([path, reason]) => [path, reason, pluginMessages(path, source)]);
 }
 
 /** `statement` inside a function, so every form parses where a throw can stand. */
@@ -269,89 +320,122 @@ const ALLOWED_MIDDLEWARE = [
 ];
 
 describe("no-raw-throw plugin", () => {
-	it.each(RAW_THROWS)("rejects %s in src/", (statement) => {
-		expect(pluginMessages("src/core/probe.ts", inFunction(statement))).toEqual([
-			expect.stringMatching(/named class/),
-		]);
-	});
+	it.each(withMessages(RAW_THROWS, "src/core/probe.ts", inFunction))(
+		"rejects %s in src/",
+		(_statement, messages) => {
+			expect(messages()).toEqual([expect.stringMatching(/named class/)]);
+		},
+	);
 
-	it.each(ALLOWED_THROWS)("leaves %s alone", (statement) => {
-		expect(pluginMessages("src/core/probe.ts", inFunction(statement))).toEqual([]);
-	});
+	it.each(withMessages(ALLOWED_THROWS, "src/core/probe.ts", inFunction))(
+		"leaves %s alone",
+		(_statement, messages) => {
+			expect(messages()).toEqual([]);
+		},
+	);
 
-	it.each([
-		["src/core/probe.test.ts", "tests throw to simulate failures"],
-		["src/core/probe.fixture.ts", "test helpers are not app code"],
-		["scripts/probe.ts", "scripts are not app code"],
-	])("leaves %s alone (%s)", (relPath) => {
-		expect(pluginMessages(relPath, RAW_THROW)).toEqual([]);
+	it.each(
+		atPaths(
+			[
+				["src/core/probe.test.ts", "tests throw to simulate failures"],
+				["src/core/probe.fixture.ts", "test helpers are not app code"],
+				["scripts/probe.ts", "scripts are not app code"],
+			],
+			RAW_THROW,
+		),
+	)("leaves %s alone (%s)", (_path, _reason, messages) => {
+		expect(messages()).toEqual([]);
 	});
 });
 
 describe("no-error-subclass plugin", () => {
-	it.each(ERROR_SUBCLASSES)("rejects %s in src/", (source) => {
-		expect(pluginMessages("src/hono/probe.ts", `${source}\n`)).toEqual([
-			expect.stringMatching(/src\/core\/errors\.ts/),
-		]);
-	});
+	it.each(withMessages(ERROR_SUBCLASSES, "src/hono/probe.ts", (source) => `${source}\n`))(
+		"rejects %s in src/",
+		(_source, messages) => {
+			expect(messages()).toEqual([expect.stringMatching(/src\/core\/errors\.ts/)]);
+		},
+	);
 
-	it.each(ALLOWED_CLASSES)("leaves %s alone", (source) => {
-		expect(pluginMessages("src/hono/probe.ts", `${source}\n`)).toEqual([]);
-	});
+	it.each(withMessages(ALLOWED_CLASSES, "src/hono/probe.ts", (source) => `${source}\n`))(
+		"leaves %s alone",
+		(_source, messages) => {
+			expect(messages()).toEqual([]);
+		},
+	);
 
-	it.each([
-		["src/core/errors.ts", "the errors module defines the classes"],
-		["src/core/probe.test.ts", "tests build their own errors"],
-		["src/core/probe.fixture.ts", "test helpers are not app code"],
-		["scripts/probe.ts", "scripts are not app code"],
-	])("leaves %s alone (%s)", (relPath) => {
-		expect(pluginMessages(relPath, ERROR_SUBCLASS)).toEqual([]);
+	it.each(
+		atPaths(
+			[
+				["src/core/errors.ts", "the errors module defines the classes"],
+				["src/core/probe.test.ts", "tests build their own errors"],
+				["src/core/probe.fixture.ts", "test helpers are not app code"],
+				["scripts/probe.ts", "scripts are not app code"],
+			],
+			ERROR_SUBCLASS,
+		),
+	)("leaves %s alone (%s)", (_path, _reason, messages) => {
+		expect(messages()).toEqual([]);
 	});
 });
 
 describe("no-then-chains plugin", () => {
-	it.each(["src/core/probe.ts", "src/core/probe.test.ts", "scripts/probe.ts"])(
-		"rejects a .then() chain in %s",
-		(relPath) => {
-			expect(pluginMessages(relPath, THEN_CHAIN)).toEqual([expect.stringMatching(/await/)]);
-		},
-	);
+	it.each(
+		["src/core/probe.ts", "src/core/probe.test.ts", "scripts/probe.ts"].map(
+			(path) => [path, pluginMessages(path, THEN_CHAIN)] as const,
+		),
+	)("rejects a .then() chain in %s", (_path, messages) => {
+		expect(messages()).toEqual([expect.stringMatching(/await/)]);
+	});
 });
 
 describe("no-middleware-json-response plugin", () => {
+	const jsonResponse = pluginMessages("src/hono/middleware/probe.ts", JSON_RESPONSE);
 	it("rejects middleware that writes its own JSON response", () => {
-		const messages = pluginMessages("src/hono/middleware/probe.ts", JSON_RESPONSE);
-
-		expect(messages).toHaveLength(2);
-		for (const message of messages) expect(message).toMatch(/onErrorHandler/);
+		expect(jsonResponse()).toHaveLength(2);
+		for (const message of jsonResponse()) expect(message).toMatch(/onErrorHandler/);
 	});
 
-	it.each(CONTEXT_RESPONSES)("rejects middleware returning %s", (call) => {
-		expect(pluginMessages("src/hono/middleware/probe.ts", middlewareReturning(call))).toEqual([
-			expect.stringMatching(/onErrorHandler/),
-		]);
+	it.each(withMessages(CONTEXT_RESPONSES, "src/hono/middleware/probe.ts", middlewareReturning))(
+		"rejects middleware returning %s",
+		(_call, messages) => {
+			expect(messages()).toEqual([expect.stringMatching(/onErrorHandler/)]);
+		},
+	);
+
+	it.each(
+		OTHER_RESPONSES.map(({ form, source }) => ({
+			form,
+			messages: pluginMessages("src/hono/middleware/probe.ts", `${HONO_TYPES}${source}\n`),
+		})),
+	)("rejects $form", ({ messages }) => {
+		expect(messages()).toEqual([expect.stringMatching(/onErrorHandler/)]);
 	});
 
-	it.each(OTHER_RESPONSES)("rejects $form", ({ source }) => {
-		expect(pluginMessages("src/hono/middleware/probe.ts", `${HONO_TYPES}${source}\n`)).toEqual([
-			expect.stringMatching(/onErrorHandler/),
-		]);
-	});
-
+	const prepared = pluginMessages("src/hono/middleware/probe.ts", PREPARED_RESPONSE);
 	it("leaves a thrown HTTPException's prepared Response alone, and reading the request", () => {
-		expect(pluginMessages("src/hono/middleware/probe.ts", PREPARED_RESPONSE)).toEqual([]);
+		expect(prepared()).toEqual([]);
 	});
 
-	it.each(ALLOWED_MIDDLEWARE)("leaves $form alone", ({ source }) => {
-		expect(pluginMessages("src/hono/middleware/probe.ts", `${HONO_TYPES}${source}\n`)).toEqual([]);
+	it.each(
+		ALLOWED_MIDDLEWARE.map(({ form, source }) => ({
+			form,
+			messages: pluginMessages("src/hono/middleware/probe.ts", `${HONO_TYPES}${source}\n`),
+		})),
+	)("leaves $form alone", ({ messages }) => {
+		expect(messages()).toEqual([]);
 	});
 
-	it.each([
-		["src/hono/middleware/error-handler.ts", "it writes every error body"],
-		["src/hono/middleware/probe.test.ts", "tests build their own apps"],
-		["src/hono/api/probe.ts", "handlers answer with JSON"],
-	])("leaves %s alone (%s)", (relPath) => {
-		expect(pluginMessages(relPath, JSON_RESPONSE)).toEqual([]);
+	it.each(
+		atPaths(
+			[
+				["src/hono/middleware/error-handler.ts", "it writes every error body"],
+				["src/hono/middleware/probe.test.ts", "tests build their own apps"],
+				["src/hono/api/probe.ts", "handlers answer with JSON"],
+			],
+			JSON_RESPONSE,
+		),
+	)("leaves %s alone (%s)", (_path, _reason, messages) => {
+		expect(messages()).toEqual([]);
 	});
 });
 
@@ -362,23 +446,25 @@ const CONSOLE_CALL = "export const probe = (e: unknown) => console.error(e);\n";
 // `noConsole` is an error in app source (#44, point 9): a raw `console.error(err)`
 // once passed CI as a warning. Only a deliberate log line carries a `biome-ignore`.
 describe("noConsole rule", () => {
-	it.each(["src/core/probe.ts", "src/components/probe.tsx", "src/routes/probe.tsx"])(
-		"rejects a console call in %s",
-		(relPath) => {
-			const diagnostics = lint(relPath, CONSOLE_CALL)
-				.filter((d) => d.category === NO_CONSOLE)
-				.map((d) => d.severity);
+	it.each(
+		["src/core/probe.ts", "src/components/probe.tsx", "src/routes/probe.tsx"].map(
+			(path) => [path, lint(path, CONSOLE_CALL)] as const,
+		),
+	)("rejects a console call in %s", (_path, diagnostics) => {
+		const severities = diagnostics()
+			.filter((d) => d.category === NO_CONSOLE)
+			.map((d) => d.severity);
 
-			expect(diagnostics).toEqual(["error"]);
-		},
-	);
+		expect(severities).toEqual(["error"]);
+	});
 
-	it.each(["src/core/probe.test.ts", "src/components/probe.test.tsx", "scripts/probe.ts"])(
-		"leaves a console call in %s alone",
-		(relPath) => {
-			expect(lint(relPath, CONSOLE_CALL).filter((d) => d.category === NO_CONSOLE)).toEqual([]);
-		},
-	);
+	it.each(
+		["src/core/probe.test.ts", "src/components/probe.test.tsx", "scripts/probe.ts"].map(
+			(path) => [path, lint(path, CONSOLE_CALL)] as const,
+		),
+	)("leaves a console call in %s alone", (_path, diagnostics) => {
+		expect(diagnostics().filter((d) => d.category === NO_CONSOLE)).toEqual([]);
+	});
 });
 
 const NO_TS_IGNORE = "lint/suspicious/noTsIgnore";
@@ -401,26 +487,25 @@ describe("noTsIgnore rule", () => {
 		expect(JSON.stringify(config.overrides)).not.toContain("noTsIgnore");
 	});
 
-	it.each([
-		["// @ts-ignore", "src/core/probe.ts", TS_IGNORE],
-		["/* @ts-ignore */", "src/core/probe.ts", TS_IGNORE_BLOCK],
-		["// @ts-ignore", "src/core/probe.test.ts", TS_IGNORE],
-		["// @ts-ignore", "scripts/probe.ts", TS_IGNORE],
-		["// @ts-ignore", "src/components/probe.tsx", TS_IGNORE],
-	])("rejects %s in %s", (_form, relPath, source) => {
-		const diagnostics = lint(relPath, source).map(({ category, severity }) => ({
-			category,
-			severity,
-		}));
+	it.each(
+		[
+			["// @ts-ignore", "src/core/probe.ts", TS_IGNORE],
+			["/* @ts-ignore */", "src/core/probe.ts", TS_IGNORE_BLOCK],
+			["// @ts-ignore", "src/core/probe.test.ts", TS_IGNORE],
+			["// @ts-ignore", "scripts/probe.ts", TS_IGNORE],
+			["// @ts-ignore", "src/components/probe.tsx", TS_IGNORE],
+		].map(([form = "", path = "", source = ""]) => [form, path, lint(path, source)] as const),
+	)("rejects %s in %s", (_form, _path, diagnostics) => {
+		const found = diagnostics().map(({ category, severity }) => ({ category, severity }));
 
-		expect(diagnostics).toEqual([{ category: NO_TS_IGNORE, severity: "error" }]);
+		expect(found).toEqual([{ category: NO_TS_IGNORE, severity: "error" }]);
 	});
 
+	const expectError = lint(
+		"src/core/probe.ts",
+		'// @ts-expect-error\nexport const probe: number = "x";\n',
+	);
 	it("leaves // @ts-expect-error alone in src/core/probe.ts", () => {
-		const source = '// @ts-expect-error\nexport const probe: number = "x";\n';
-
-		expect(lint("src/core/probe.ts", source).filter((d) => d.category === NO_TS_IGNORE)).toEqual(
-			[],
-		);
+		expect(expectError().filter((d) => d.category === NO_TS_IGNORE)).toEqual([]);
 	});
 });

@@ -30,8 +30,9 @@ which skips them when **all** of this holds:
    hash of every file, so the same tree means the same files.
 4. Those runs can be no other pull request's: the base never changed, no run is of
    another branch or older than the pull request, and no other pull request from the
-   same branch was open at the same time. A run names its tree by the `ci.yml` of its
-   own merge, so one into a branch with a weaker `ci.yml` proves nothing.
+   same branch is open, has the same commit or changed after this one opened. A run
+   names its tree by the `ci.yml` of its own merge, so one into a branch with a weaker
+   `ci.yml` proves nothing.
 
 Each green CI run says what it tested in the name of the last step of `Checks`:
 `Tested tree <hash>`. The hash is of what the run checked out, which for a pull
